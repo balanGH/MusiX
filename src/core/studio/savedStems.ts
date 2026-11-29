@@ -68,14 +68,29 @@ export async function saveStems(
 
   const stems: SavedStem[] = [];
   onProgress?.(0, job.stems.length);
-  for (const stem of job.stems) {
-    const path = await stemFiles.download(
-      stemUrl(job.jobId, stem.name),
-      folder,
-      `${stem.name}.mp3`,
-    );
-    stems.push({ name: stem.name, path, sizeBytes: stem.sizeBytes });
-    onProgress?.(stems.length, job.stems.length);
+  try {
+    for (const stem of job.stems) {
+      const path = await stemFiles.download(
+        stemUrl(job.jobId, stem.name),
+        folder,
+        `${stem.name}.mp3`,
+      );
+      stems.push({ name: stem.name, path, sizeBytes: stem.sizeBytes });
+      onProgress?.(stems.length, job.stems.length);
+    }
+  } catch (error) {
+    // A save that failed partway must not leave a mix of old and new files
+    // behind a record that still describes the old set: the mixer would then
+    // play mismatched stems. Remove what this attempt wrote; if that replaced
+    // any file of the previous save, that save is no longer intact either.
+    const written = stems.map((stem) => stem.path);
+    const overwrote = previous?.stems.some((stem) => written.includes(stem.path)) ?? false;
+    await stemFiles.remove(written).catch(() => undefined);
+    if (previous && overwrote) {
+      await stemFiles.remove(previous.stems.map((stem) => stem.path)).catch(() => undefined);
+      await deleteSetting(key(trackId)).catch(() => undefined);
+    }
+    throw error;
   }
 
   // Files of an earlier save that this one did not overwrite (another folder

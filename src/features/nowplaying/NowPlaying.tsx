@@ -109,6 +109,13 @@ export function NowPlaying() {
         : undefined,
     [stemStatus],
   );
+  // What the open mixer plays, fixed for as long as it stays open. "Save to
+  // phone" mid-mix swaps the job for the saved copy, and handing that to the
+  // mixer rebuilt its whole audio graph: playback stopped and went back to
+  // 0:00 the moment the save finished. The saved copy is used next time.
+  const mixerInput = useRef<{ job: JobState; sources?: Partial<Record<string, string>> } | null>(null);
+  if (!mixerOpen || stemStatus.kind !== 'ready') mixerInput.current = null;
+  else if (!mixerInput.current) mixerInput.current = { job: stemStatus.job, sources: savedSources };
   const { dominant } = useArtwork(track?.artworkId ?? null, false);
   // Pull the sheet down to close it on a phone. The handlers sit on the
   // header and the artwork, the two parts that never scroll.
@@ -450,7 +457,10 @@ export function NowPlaying() {
             // open — the main track is paused, so showing both would be two seek
             // bars for one thing playing.
             <div className="mt-4 max-h-[45vh] overflow-y-auto">
-              <StemMixer job={stemStatus.job} sources={savedSources} />
+              <StemMixer
+                job={mixerInput.current?.job ?? stemStatus.job}
+                sources={mixerInput.current ? mixerInput.current.sources : savedSources}
+              />
             </div>
           ) : (
             <NowPlayingSeek durationMs={track.durationMs} />

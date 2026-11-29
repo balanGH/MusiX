@@ -62,19 +62,42 @@ export class StudioUnavailableError extends Error {
   }
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * How long a request may take before the service counts as unreachable. With
+ * no limit, a PC that went to sleep mid-job left Cancel looking dead, and every
+ * Studio button disabled, until the browser's own timeout minutes later.
+ */
+const REQUEST_TIMEOUT_MS = 15_000;
+const PROBE_TIMEOUT_MS = 5_000;
+
+async function call<T>(
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {},
+): Promise<T> {
+  const { timeoutMs = REQUEST_TIMEOUT_MS, signal, ...rest } = init;
+  // One signal for both the caller's cancel and the timeout.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+
   let response: Response;
   try {
     // Resolved per call: the server can be changed in Settings at any time.
     response = await fetch(apiUrl(path), {
-      ...init,
-      headers: apiHeaders(init?.headers as Record<string, string> | undefined),
+      ...rest,
+      signal: controller.signal,
+      headers: apiHeaders(rest.headers as Record<string, string> | undefined),
     });
   } catch (error) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     // A network failure here means the local service is not running, which is
     // the normal case, not an error worth shouting about.
     log.debug(`studio service unreachable: ${describeError(error)}`);
     throw new StudioUnavailableError();
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 
   if (!response.ok) {
@@ -104,7 +127,7 @@ export interface ServiceInfo {
 /** Is the local service running? Used to decide what the Studio page shows. */
 export async function probeService(): Promise<ServiceInfo | null> {
   try {
-    return await call<ServiceInfo>('/health');
+    return await call<ServiceInfo>('/health', { timeoutMs: PROBE_TIMEOUT_MS });
   } catch {
     return null;
   }
@@ -192,8 +215,8 @@ export function submitFile(
   });
 }
 
-export function getJob(jobId: string): Promise<JobState> {
-  return call<JobState>(`/jobs/${jobId}`);
+export function getJob(jobId: string, signal?: AbortSignal): Promise<JobState> {
+  return call<JobState>(`/jobs/${jobId}`, { signal });
 }
 
 export function listJobs(): Promise<JobState[]> {
@@ -219,7 +242,7 @@ export async function waitForJob(
   for (;;) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-    const state = await getJob(jobId);
+    const state = await getJob(jobId, signal);
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     onUpdate(state);
     if (state.status === 'complete' || state.status === 'failed') return state;

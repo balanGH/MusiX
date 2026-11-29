@@ -50,8 +50,13 @@ export interface EngineEvents {
   statusChange: EngineSnapshot;
   /** The current track finished on its own. */
   ended: { trackId: string };
-  /** Time to hand over — fired once, `crossfadeSec` before the end. */
+  /**
+   * Time to open the next file — fired once, a few seconds before the end
+   * (or before the crossfade starts), so it is decoded by the time it plays.
+   */
   nearEnd: { trackId: string; remainingSec: number };
+  /** The crossfade should start now — fired once, `crossfadeSec` before the end. */
+  fadePoint: { trackId: string; remainingSec: number };
   error: { trackId: string | null; message: string };
 }
 
@@ -59,8 +64,13 @@ type Listener<K extends keyof EngineEvents> = (payload: EngineEvents[K]) => void
 
 /** Seconds of silence before the context is suspended. */
 const IDLE_SUSPEND_DELAY_MS = 15_000;
-/** How early the next element is started so its decoder is warm. */
-const HANDOFF_LEAD_SEC = 0.35;
+/**
+ * How long before the end (or before the crossfade) the next file is opened.
+ * It was 0.35 s, shorter than one `timeupdate` and far shorter than a database
+ * read plus a file open on a phone, so the gapless path rarely ran and most
+ * track changes had an audible gap.
+ */
+const PRELOAD_LEAD_SEC = 4;
 
 interface Deck {
   element: HTMLAudioElement;
@@ -98,6 +108,7 @@ export class AudioEngine {
   private status: PlaybackStatus = 'idle';
   private lastError: string | null = null;
   private nearEndFired = false;
+  private fadeFired = false;
   /**
    * Bumped by every `load()` and `stop()`, so an older load that resumes after
    * an await can tell it has been superseded and must not touch the deck.
@@ -209,11 +220,20 @@ export class AudioEngine {
   async load(
     track: Track,
     file: Blob,
-    options: { autoplay?: boolean; startAtSec?: number } = {},
+    options: {
+      autoplay?: boolean;
+      startAtSec?: number;
+      /**
+       * `transportToken` from when the caller decided to load. The caller
+       * awaits a database read and a file open first; a Pause pressed in that
+       * window must still win over the autoplay.
+       */
+      transport?: number;
+    } = {},
   ): Promise<void> {
     const { context, decks } = this.ensureGraph();
     const seq = ++this.loadSeq;
-    const transport = this.transportSeq;
+    const transport = options.transport ?? this.transportSeq;
     const deck = decks[this.active]!;
     const other = decks[this.active === 0 ? 1 : 0]!;
 
@@ -223,6 +243,7 @@ export class AudioEngine {
     this.setStatus('loading');
     this.lastError = null;
     this.nearEndFired = false;
+    this.fadeFired = false;
 
     this.attachSource(context, deck);
     this.assignFile(deck, file);
@@ -305,6 +326,7 @@ export class AudioEngine {
 
     this.active = this.active === 0 ? 1 : 0;
     this.nearEndFired = false;
+    this.fadeFired = false;
     this.setStatus('playing');
     return true;
   }
@@ -343,9 +365,11 @@ export class AudioEngine {
   }
 
   pause(): void {
+    // Counted even with no deck yet: a Pause pressed while the very first
+    // file is still opening must still cancel its autoplay.
+    this.transportSeq++;
     const deck = this.currentDeck;
     if (!deck) return;
-    this.transportSeq++;
     deck.element.pause();
     // Mid-crossfade the outgoing deck is still audible; pausing only the
     // incoming one would leave its tail playing. Its scheduled stop still
@@ -380,7 +404,44 @@ export class AudioEngine {
     deck.element.currentTime = target;
     // Seeking backwards past the crossfade point must re-arm the handoff.
     this.nearEndFired = false;
+    this.fadeFired = false;
     this.emit('progress', this.snapshot());
+  }
+
+  /** Changes on every play, pause and stop; see `load({ transport })`. */
+  get transportToken(): number {
+    return this.transportSeq;
+  }
+
+  /**
+   * Silence the current track because another is about to be loaded.
+   *
+   * Without it the previous song kept playing under the new title for as long
+   * as the next file took to open, which on a phone or a reconnecting folder
+   * can be seconds. The status goes to 'loading' first, so the element's
+   * 'pause' event is not mistaken for a pause from the platform.
+   */
+  silenceForLoad(): void {
+    if (!this.decks || this.status !== 'playing') return;
+    this.setStatus('loading');
+    for (const deck of this.decks) deck.element.pause();
+  }
+
+  /**
+   * Create and resume the audio graph now, inside the user's tap.
+   *
+   * Browsers (WebKit especially) only let an AudioContext start during a
+   * user gesture. Loading first awaits a database read and a file open, which
+   * can outlast that window, and the first Play then failed with
+   * NotAllowedError. Call this synchronously from the tap's handler.
+   */
+  prime(): void {
+    try {
+      const { context } = this.ensureGraph();
+      if (context.state !== 'running') void context.resume().catch(() => undefined);
+    } catch (error) {
+      log.warn('could not prime the audio graph', error);
+    }
   }
 
   /** Whether a track is loaded into the graph (seeking needs one). */
@@ -651,9 +712,9 @@ export class AudioEngine {
     });
   }
 
-  /** Fire `nearEnd` once, so the controller can start the next track. */
+  /** Fire `nearEnd`, then `fadePoint`, once each per track. */
   private checkNearEnd(deck: Deck): void {
-    if (this.nearEndFired) return;
+    if (this.nearEndFired && this.fadeFired) return;
     // A seek while paused also fires `timeupdate`; only real playback may
     // start the handoff, or seeking near the end would begin the next track.
     if (deck.element.paused || this.status !== 'playing') return;
@@ -661,12 +722,17 @@ export class AudioEngine {
     if (!Number.isFinite(duration) || duration <= 0) return;
 
     const remaining = duration - deck.element.currentTime;
+    if (remaining <= 0) return;
+    const trackId = deckTrackId(deck);
+    if (!trackId) return;
     // `remaining` is media time; at 2x speed a 5 s crossfade needs 10 s of it.
-    const lead = Math.max(this.crossfadeSec, HANDOFF_LEAD_SEC) * this.rate;
-    if (remaining <= lead && remaining > 0) {
+    if (!this.nearEndFired && remaining <= (this.crossfadeSec + PRELOAD_LEAD_SEC) * this.rate) {
       this.nearEndFired = true;
-      const trackId = deckTrackId(deck);
-      if (trackId) this.emit('nearEnd', { trackId, remainingSec: remaining });
+      this.emit('nearEnd', { trackId, remainingSec: remaining });
+    }
+    if (!this.fadeFired && this.crossfadeSec > 0 && remaining <= this.crossfadeSec * this.rate) {
+      this.fadeFired = true;
+      this.emit('fadePoint', { trackId, remainingSec: remaining });
     }
   }
 
