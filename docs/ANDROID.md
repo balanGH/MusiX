@@ -160,25 +160,56 @@ scan behaves oddly.
   and deleted songs. *Pick individual files* still copies single files in.
 - Tag and artwork extraction, all browsing screens, search, playlists,
   favourites, the equaliser, ReplayGain, crossfade, the queue, synchronised
-  lyrics, themes, and the lock-screen controls the Media Session API provides.
+  lyrics and themes.
+- **Background playback** with a media notification and lock-screen controls
+  (below).
 - **Studio and Download through your PC**, once connected (below).
 
-### Gap — playback stops when the app is backgrounded
+### Background playback
 
-Android suspends a WebView's `AudioContext` when the app leaves the foreground,
-so the Web Audio graph MusiX plays through goes silent. Lock-screen metadata
-still appears; the audio does not keep going.
+Music keeps playing when you switch to another app or the screen turns off.
+Previously it stopped after a few minutes: the audio plays inside the WebView,
+and nothing told Android that MusiX was a music player, so the system froze or
+killed it like any idle background app.
 
-**The fix** is a `PlaybackBackend` interface with two implementations:
+What keeps it going:
 
-- web/desktop → the existing dual-deck Web Audio graph (keeps the EQ, crossfade
-  and ReplayGain exactly as they are)
-- Android → a native player behind a **foreground service** with a media
-  notification
+- **A foreground service** (`native/android/PlaybackService.java`) of type
+  `mediaPlayback` runs from the first Play. Its notification is the platform's
+  contract for "this app is playing music", and it keeps the app's process, and
+  the WebView's renderer, at a priority Android leaves running.
+- **A partial wake lock**, held only while playing, keeps the CPU decoding with
+  the screen off.
+- **A media notification and lock-screen controls** with previous, play/pause,
+  next and a seek bar. Android's WebView ignores the browser Media Session API,
+  so these come from a native `MediaSession`. Bluetooth headset buttons go
+  through it too.
 
-With a native backend, **the equaliser stops applying while backgrounded**
-unless it also moves native. Android's `android.media.audiofx.Equalizer` maps
-onto the existing ten-band model almost directly.
+`src/app/nativePlayback.ts` mirrors the player into the service through the
+`MediaPlayback` plugin, and turns the notification's buttons back into player
+calls. The player in the WebView stays the only source of truth.
+
+Behaviour:
+
+- Nothing appears until something actually plays. A session restored on launch
+  does not put a notification up.
+- Paused, the service stays, so Play from the notification works without
+  reopening the app. The notification can then be swiped away, which stops the
+  service.
+- Clearing the queue removes the notification.
+- Android 13+ asks for notification permission at the first Play. Saying no
+  hides the notification but still keeps playback alive.
+
+**Some phone brands still kill it.** Xiaomi (MIUI/HyperOS), Samsung, Oppo,
+Vivo, OnePlus and Huawei add their own battery management on top of Android's.
+If music still stops on one of these, set MusiX's battery usage to
+*Unrestricted* (or *No restrictions*, or turn off *Battery optimisation*) in
+the system settings for the app. On Xiaomi, also enable *Autostart*.
+
+**What still runs in the WebView:** the equaliser, crossfade and ReplayGain keep
+working in the background, because the Web Audio graph keeps running while the
+process lives. A native `PlaybackBackend` (ExoPlayer) remains on the roadmap
+for audio focus and gapless playback across a long background session.
 
 ### Known limits of the phone library
 
@@ -202,9 +233,22 @@ onto the existing ten-band model almost directly.
 ```
 
 `INTERNET` is used only for the optional online lyrics and artist photos and
-for the PC server; the library itself never leaves the phone. Background
-playback will later add `FOREGROUND_SERVICE`,
-`FOREGROUND_SERVICE_MEDIA_PLAYBACK` and `POST_NOTIFICATIONS`.
+for the PC server; the library itself never leaves the phone.
+
+Background playback adds:
+
+```xml
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<!-- Android 14+ -->
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+<uses-permission android:name="android.permission.WAKE_LOCK" />
+<!-- Android 13+, asked for at the first Play -->
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+```
+
+plus the `PlaybackService` declaration inside `<application>`. All of it lives
+in `native/android/AndroidManifest.additions.xml`, which `npm run
+android:native` merges into the generated manifest.
 
 The `<application>` element also gets `requestLegacyExternalStorage` (needed to
 read files by path on Android 10) and `usesCleartextTraffic` (for the PC
@@ -299,6 +343,15 @@ also gets its own copy, so a split song plays with the PC off:
 - [ ] **Choose music folders** shows the folders with song counts, nothing
       ticked. Tick one and **Add N songs** adds only that folder.
 - [ ] Albums, artists, artwork and the Folders page look right.
+- [ ] Play a song, switch to another app and lock the phone. Music continues
+      through the end of the song and on to the next ones, for at least 15
+      minutes. If it stops, see *Some phone brands still kill it* above.
+- [ ] The notification and lock screen show the title, artist and cover.
+      Previous, play/pause, next and the seek bar work from there.
+- [ ] Pause, then swipe the notification away. It goes. Clear the queue while
+      playing: the notification goes too.
+- [ ] Bluetooth headphones: the play/pause button works with the app in the
+      background.
 - [ ] Songs play, seek, and go to the next track. Try a large FLAC, and a file
       whose name contains `#`, `?` or non-Latin characters.
 - [ ] Songs on an SD card (if any) appear under "SD card (…)" and play.
@@ -389,7 +442,8 @@ YouTube's terms and store policies.
 | ✅ | Native music library (MediaStore) with folder choice | done |
 | ✅ | Studio and Download through the PC server | done |
 | ⬜ | Launcher icons and splash from `assets/` (one command, above) | minutes |
-| ⬜ | `PlaybackBackend` + foreground service for background playback | 2–3 days |
+| ✅ | Foreground service, media notification and lock screen controls | done |
+| ⬜ | Native `PlaybackBackend` (ExoPlayer) for gapless background playback | 2–3 days |
 | ⬜ | Audio focus: pause on call, duck on notification, headset unplug | ~1 day |
 | ⬜ | Stream playback from the file URL instead of reading whole files | ~half day |
 | ⬜ | Android folder picker (SAF) for SD cards and unusual layouts | 1–2 days |

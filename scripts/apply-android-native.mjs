@@ -6,24 +6,28 @@
  * tracked (docs/ANDROID.md), so the pieces MusiX adds to it live in
  * native/android/ and are applied by this script:
  *
- *   1. copy MusicLibraryPlugin.java next to MainActivity (package rewritten to
- *      match MainActivity's, in case the app id differs);
- *   2. register the plugin in MainActivity before super.onCreate — handles a
- *      Java or Kotlin MainActivity, with or without an onCreate;
- *   3. merge AndroidManifest.additions.xml into the app manifest.
+ *   1. copy every .java file in native/android/ next to MainActivity (package
+ *      rewritten to match MainActivity's, in case the app id differs), and
+ *      native/android/res/ into the app's resources;
+ *   2. register each *Plugin class in MainActivity before super.onCreate —
+ *      handles a Java or Kotlin MainActivity, with or without an onCreate;
+ *   3. merge AndroidManifest.additions.xml into the app manifest: permissions,
+ *      <application> attributes and <service> declarations.
  *
  * Idempotent: running it twice leaves the project unchanged. No dependencies.
  * Usage: npm run android:native
  */
 
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const nativeDir = join(repo, 'native', 'android');
 const appMain = join(repo, 'android', 'app', 'src', 'main');
-const PLUGIN = 'MusicLibraryPlugin';
+/** Java sources to copy; every one whose name ends in "Plugin" is registered. */
+const SOURCES = readdirSync(nativeDir).filter((name) => name.endsWith('.java'));
+const PLUGINS = SOURCES.map((name) => name.replace(/\.java$/, '')).filter((name) => name.endsWith('Plugin'));
 
 function fail(message) {
   console.error(`apply-android-native: ${message}`);
@@ -61,27 +65,48 @@ const packageMatch = activity.match(/^\s*package\s+([\w.]+)\s*;?/m);
 if (!packageMatch) fail(`no package declaration in ${mainActivity}`);
 const packageName = packageMatch[1];
 
-const pluginSource = readFileSync(join(nativeDir, `${PLUGIN}.java`), 'utf8').replace(
-  /^package\s+[\w.]+;/m,
-  `package ${packageName};`,
-);
-const pluginTarget = join(dirname(mainActivity), `${PLUGIN}.java`);
-if (!existsSync(pluginTarget) || readFileSync(pluginTarget, 'utf8') !== pluginSource) {
-  writeFileSync(pluginTarget, pluginSource);
-  report(`copied ${PLUGIN}.java -> ${relative(repo, pluginTarget)}`);
-} else {
-  report(`${PLUGIN}.java already up to date`);
+for (const name of SOURCES) {
+  const source = readFileSync(join(nativeDir, name), 'utf8').replace(
+    /^package\s+[\w.]+;/m,
+    `package ${packageName};`,
+  );
+  const target = join(dirname(mainActivity), name);
+  if (!existsSync(target) || readFileSync(target, 'utf8') !== source) {
+    writeFileSync(target, source);
+    report(`copied ${name} -> ${relative(repo, target)}`);
+  } else {
+    report(`${name} already up to date`);
+  }
 }
+
+// Resources (e.g. the notification icon), copied file by file.
+function copyTree(from, to) {
+  for (const entry of readdirSync(from)) {
+    const source = join(from, entry);
+    const target = join(to, entry);
+    if (statSync(source).isDirectory()) {
+      mkdirSync(target, { recursive: true });
+      copyTree(source, target);
+    } else if (!existsSync(target) || !readFileSync(target).equals(readFileSync(source))) {
+      copyFileSync(source, target);
+      report(`copied ${relative(repo, source)} -> ${relative(repo, target)}`);
+    }
+  }
+}
+const nativeRes = join(nativeDir, 'res');
+if (existsSync(nativeRes)) copyTree(nativeRes, join(appMain, 'res'));
 
 // ---- 2. Register in MainActivity --------------------------------------------
 
 const isKotlin = mainActivity.endsWith('.kt');
+
+for (const PLUGIN of PLUGINS) {
 const registerCall = isKotlin
   ? `registerPlugin(${PLUGIN}::class.java)`
   : `registerPlugin(${PLUGIN}.class);`;
 
 if (activity.includes(`registerPlugin(${PLUGIN}`)) {
-  report('MainActivity already registers the plugin');
+  report(`MainActivity already registers ${PLUGIN}`);
 } else {
   const indent = '        ';
   if (/super\.onCreate\s*\(/.test(activity)) {
@@ -122,6 +147,7 @@ if (activity.includes(`registerPlugin(${PLUGIN}`)) {
   writeFileSync(mainActivity, activity);
   report(`registered ${PLUGIN} in ${relative(repo, mainActivity)}`);
 }
+}
 
 // ---- 3. Manifest -------------------------------------------------------------
 
@@ -153,6 +179,13 @@ if (applicationTag) {
         : open.replace(/<application\b/, `<application\n        ${attr}="${value}"`);
     });
   }
+}
+
+// <service> declarations inside the additions' <application>, added when absent.
+for (const service of additions.match(/<service\b[\s\S]*?(?:\/>|<\/service>)/g) ?? []) {
+  const name = service.match(/android:name="([^"]+)"/)?.[1];
+  if (!name || manifest.includes(`android:name="${name}"`)) continue;
+  manifest = manifest.replace(/(\n[ \t]*)<\/application>/, `\n        ${service.trim()}$1</application>`);
 }
 
 // Collapse the blank lines the permission swaps can leave behind.

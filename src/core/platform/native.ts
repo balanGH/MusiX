@@ -38,6 +38,11 @@ export function nativePlatform(): string {
 interface NativeBridge extends CapacitorGlobal {
   convertFileSrc?(filePath: string): string;
   nativePromise?(pluginName: string, methodName: string, options?: unknown): Promise<unknown>;
+  addListener?(
+    pluginName: string,
+    eventName: string,
+    callback: (data: unknown) => void,
+  ): { remove(): Promise<void> };
   /** Injected by the Android shell: one entry per registered native plugin. */
   PluginHeaders?: Array<{ name: string }>;
 }
@@ -63,6 +68,25 @@ export function callNative<T>(pluginName: string, methodName: string, options: o
     return Promise.reject(new Error(`${pluginName}.${methodName} is only available in the MusiX app.`));
   }
   return native.nativePromise(pluginName, methodName, options) as Promise<T>;
+}
+
+/**
+ * Listen to events a native plugin sends with notifyListeners().
+ *
+ * Returns the unsubscribe function, or null outside the native app.
+ */
+export function addNativeListener<T>(
+  pluginName: string,
+  eventName: string,
+  handler: (event: T) => void,
+): (() => void) | null {
+  const native = nativeBridge();
+  if (!isNativeApp() || typeof native?.addListener !== 'function') return null;
+  const handle = native.addListener(pluginName, eventName, (data) => {
+    // The bridge calls back with (null, error) when the call itself fails.
+    if (data !== null && data !== undefined) handler(data as T);
+  });
+  return () => void handle.remove();
 }
 
 /**

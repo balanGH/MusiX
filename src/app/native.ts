@@ -12,6 +12,7 @@
 import { createLogger } from '@core/logger';
 import { isNativeApp } from '@core/platform/native';
 import { useUi } from '@state/uiStore';
+import { initNativePlayback } from './nativePlayback';
 
 const log = createLogger('native');
 
@@ -21,7 +22,9 @@ export async function initNative(): Promise<void> {
   if (initialised || !isNativeApp()) return;
   initialised = true;
 
-  await Promise.all([configureStatusBar(), wireBackButton()]);
+  // Background playback first: it is what keeps music going once the user
+  // switches to another app.
+  await Promise.all([initNativePlayback().then(() => undefined), configureStatusBar(), wireBackButton()]);
   log.info('native shell ready');
 }
 
