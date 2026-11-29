@@ -22,7 +22,7 @@ import {
   setPositionState,
 } from '../audio/mediaSession';
 import { getArtwork } from '../db/repositories/artwork';
-import { loadSession, saveSession, type PersistedSession } from '../db/repositories/settings';
+import { clearSession, loadSession, saveSession, type PersistedSession } from '../db/repositories/settings';
 import {
   getTrack,
   getTracks,
@@ -335,8 +335,15 @@ class PlayerController {
   }
 
   seek(positionSec: number): void {
-    audioEngine.seek(positionSec);
-    this.positionSec = audioEngine.currentTime;
+    if (audioEngine.hasTrack) {
+      audioEngine.seek(positionSec);
+      this.positionSec = audioEngine.currentTime;
+    } else {
+      // A restored session before the first Play has no element to seek yet.
+      // Remember the position; play() starts from it. Reading the engine here
+      // used to reset it to 0.
+      this.positionSec = Math.max(0, positionSec);
+    }
     this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
     this.persist();
   }
@@ -809,7 +816,11 @@ class PlayerController {
   }
 
   private async saveSession(): Promise<void> {
-    if (this.queue.items.length === 0) return;
+    // An emptied queue must stay empty after a relaunch, not come back.
+    if (this.queue.items.length === 0) {
+      await clearSession();
+      return;
+    }
     const session: PersistedSession = {
       queue: this.queue.items,
       order: this.queue.order,

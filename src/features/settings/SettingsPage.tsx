@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Database,
@@ -151,9 +152,11 @@ export function SettingsPage() {
           </Row>
           <p className="pb-3 text-2xs text-subtle">
             The equaliser, crossfade and volume normalisation live on the{' '}
-            <a href="/equalizer" className="text-accent hover:underline">
+            {/* A router link: a plain <a href> reloaded the whole app, which
+                stopped playback and dropped the queue. */}
+            <Link to="/equalizer" className="text-accent hover:underline">
               Equaliser page
-            </a>
+            </Link>
             .
           </p>
         </Section>

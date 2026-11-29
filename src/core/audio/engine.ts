@@ -320,7 +320,9 @@ export class AudioEngine {
     this.cancelIdleSuspend();
     const seq = ++this.transportSeq;
 
-    if (this.context.state === 'suspended') {
+    // 'suspended' after idling, or 'interrupted' on iOS after a phone call:
+    // either way the graph is silent until it is resumed.
+    if (this.context.state !== 'running') {
       await this.context.resume().catch((error) => log.warn('context resume failed', error));
       // Pause (or another play) was pressed while the context woke up.
       if (seq !== this.transportSeq || deck !== this.currentDeck) return;
@@ -379,6 +381,11 @@ export class AudioEngine {
     // Seeking backwards past the crossfade point must re-arm the handoff.
     this.nearEndFired = false;
     this.emit('progress', this.snapshot());
+  }
+
+  /** Whether a track is loaded into the graph (seeking needs one). */
+  get hasTrack(): boolean {
+    return this.currentDeck?.track != null;
   }
 
   get currentTime(): number {
@@ -607,6 +614,23 @@ export class AudioEngine {
 
     element.addEventListener('loadedmetadata', () => {
       if (deck === this.currentDeck) this.emit('progress', this.snapshot());
+    });
+
+    // The platform can pause the element on its own: a phone call, another
+    // app taking audio focus, headphones unplugged. Our own pause() has
+    // already set the status by the time this fires, and the end of a track
+    // is handled by 'ended', so anything left here came from outside. Without
+    // it the Play button kept showing Pause, and the first tap did nothing.
+    element.addEventListener('pause', () => {
+      if (deck !== this.currentDeck || this.status !== 'playing' || element.ended) return;
+      this.transportSeq++;
+      this.setStatus('paused');
+      this.scheduleIdleSuspend();
+    });
+
+    // And resume it: a headset button or the system media controls.
+    element.addEventListener('playing', () => {
+      if (deck === this.currentDeck && this.status === 'paused') this.setStatus('playing');
     });
 
     element.addEventListener('error', () => {

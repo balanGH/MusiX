@@ -59,6 +59,7 @@ import { useSettings } from '@state/settingsStore';
 import { useUi } from '@state/uiStore';
 import type { Lyrics, Track } from '@core/types';
 import { Artwork } from '@ui/Artwork';
+import { swipeDownHandlers } from '@ui/touch';
 import { StemMixer } from '@features/studio/StemMixer';
 import { Button, Chip, IconButton, Slider, Spinner, cx } from '@ui/primitives';
 import { LyricsView } from './LyricsView';
@@ -109,6 +110,12 @@ export function NowPlaying() {
     [stemStatus],
   );
   const { dominant } = useArtwork(track?.artworkId ?? null, false);
+  // Pull the sheet down to close it on a phone. The handlers sit on the
+  // header and the artwork, the two parts that never scroll.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), [setOpen]);
+  const swipe = useMemo(() => swipeDownHandlers(rootRef, close, scrollRef), [close]);
 
   // Has this track already been split into stems? Checked against the local
   // studio service's job list, not run speculatively (spec §4) — separation
@@ -321,6 +328,7 @@ export function NowPlaying() {
 
   return (
     <div
+      ref={rootRef}
       // `mx-safe-inset`: fixed, so it escapes the body's safe-area padding.
       className="mx-safe-inset fixed inset-0 z-[55] flex flex-col animate-fade-in"
       style={{
@@ -330,7 +338,7 @@ export function NowPlaying() {
         backgroundColor: 'rgb(var(--mx-bg))',
       }}
     >
-      <header className="flex h-14 shrink-0 items-center justify-between px-4">
+      <header className="flex h-14 shrink-0 items-center justify-between px-4" {...swipe}>
         <IconButton label="Close now playing" size={36} onClick={() => setOpen(false)}>
           <ChevronDown className="h-5 w-5" />
         </IconButton>
@@ -349,9 +357,12 @@ export function NowPlaying() {
         </IconButton>
       </header>
 
-      <div className="mx-scroll flex flex-1 flex-col items-center gap-6 px-6 pb-8 lg:flex-row lg:items-center lg:justify-center lg:gap-12">
+      <div
+        ref={scrollRef}
+        className="mx-scroll flex flex-1 flex-col items-center gap-6 px-6 pb-8 lg:flex-row lg:items-center lg:justify-center lg:gap-12"
+      >
         {/* Artwork */}
-        <div className="flex w-full max-w-sm shrink-0 flex-col items-center lg:max-w-md">
+        <div className="flex w-full max-w-sm shrink-0 flex-col items-center lg:max-w-md" {...swipe}>
           <Artwork
             artworkId={track.artworkId}
             name={track.album}

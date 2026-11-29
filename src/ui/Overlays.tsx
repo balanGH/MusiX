@@ -131,7 +131,9 @@ export function ConfirmDialog() {
 
   return (
     <div
-      className="mx-safe-inset-p4 fixed inset-0 z-[70] flex items-center justify-center bg-black/55 animate-fade-in"
+      // A sheet from the bottom on phones (thumb-reachable buttons, the way
+      // the platform's own dialogs sit), a centred card from `sm` up.
+      className="mx-safe-inset-p4 fixed inset-0 z-[70] flex items-end justify-center bg-black/55 animate-fade-in sm:items-center"
       onClick={(event) => {
         if (event.target === event.currentTarget) resolve(false);
       }}
@@ -140,7 +142,7 @@ export function ConfirmDialog() {
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="mx-confirm-title"
-        className="w-full max-w-md rounded-panel border border-line bg-bg-elevated p-5 shadow-pop"
+        className="w-full max-w-md rounded-panel border border-line bg-bg-elevated p-5 shadow-pop animate-sheet-up sm:animate-slide-up"
       >
         <h2 id="mx-confirm-title" className="text-base font-semibold text-text">
           {request.title}
@@ -275,7 +277,7 @@ export function AddToPlaylistDialog() {
 
   return (
     <div
-      className="mx-safe-inset-p4 fixed inset-0 z-[70] flex items-center justify-center bg-black/55 animate-fade-in"
+      className="mx-safe-inset-p4 fixed inset-0 z-[70] flex items-end justify-center bg-black/55 animate-fade-in sm:items-center"
       onClick={(event) => {
         if (event.target === event.currentTarget) close();
       }}
@@ -284,7 +286,7 @@ export function AddToPlaylistDialog() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="mx-playlist-title"
-        className="flex max-h-[70vh] w-full max-w-md flex-col rounded-panel border border-line bg-bg-elevated shadow-pop"
+        className="flex max-h-[75vh] w-full max-w-md flex-col rounded-panel border border-line bg-bg-elevated shadow-pop animate-sheet-up sm:animate-slide-up"
       >
         <div className="flex items-center justify-between border-b border-line p-4">
           <h2 id="mx-playlist-title" className="text-base font-semibold">

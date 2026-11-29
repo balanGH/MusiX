@@ -84,6 +84,9 @@ export function StemMixer({
   useEffect(() => {
     if (job.status !== 'complete' || job.stems.length === 0) return;
 
+    // A new job (or new local sources) starts clean: no leftover error from the last one.
+    setLoadError(null);
+
     const context = new AudioContext({ latencyHint: 'playback' });
     contextRef.current = context;
 
@@ -132,6 +135,18 @@ export function StemMixer({
     for (const channel of channels) {
       if (channel.element.readyState >= HTMLMediaElement.HAVE_METADATA) onReady();
       else channel.element.addEventListener('loadedmetadata', onReady, { once: true });
+      // A stem that cannot load (the server cleaned the job up, a saved file
+      // was deleted, the token was refused) never fires 'loadedmetadata'.
+      // Without this the mixer sat on "Loading stems…" forever, Play disabled.
+      channel.element.addEventListener(
+        'error',
+        () => {
+          if (abort.signal.aborted) return;
+          setReady(false);
+          setLoadError(`The ${channel.name} stem could not be loaded.`);
+        },
+        { once: true, signal: abort.signal },
+      );
     }
 
     // The clock reaching the end ends the mix: stop the rest, flip the
