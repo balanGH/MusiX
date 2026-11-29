@@ -23,7 +23,7 @@ import { useSettings } from '@state/settingsStore';
 import { useUi } from '@state/uiStore';
 import type { Album, Artist, Track } from '@core/types';
 import { Artwork } from '@ui/Artwork';
-import { Button, EmptyState, IconButton, SectionHeader, Spinner } from '@ui/primitives';
+import { Button, EmptyState, IconButton, LoadFailed, SectionHeader, Spinner } from '@ui/primitives';
 import { PageHeader, trackStats } from '@ui/PageHeader';
 import { TrackList } from '@ui/TrackList';
 import { AlbumCard } from '../albums/AlbumsPage';
@@ -40,6 +40,8 @@ export function ArtistPage() {
   const [albums, setAlbums] = useState<Album[]>([]);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [photoArtworkId, setPhotoArtworkId] = useState<string | null>(null);
   const [findingPhoto, setFindingPhoto] = useState(false);
   /** The remove button stays out of the way until the photo itself is tapped. */
@@ -67,6 +69,7 @@ export function ArtistPage() {
     if (!artistId) return;
     let cancelled = false;
     setLoading(true);
+    setFailed(false);
     Promise.all([getArtist(artistId), albumsByArtist(artistId), tracksByArtist(artistId)])
       .then(([foundArtist, foundAlbums, foundTracks]) => {
         if (cancelled) return;
@@ -75,7 +78,8 @@ export function ArtistPage() {
         setTracks(foundTracks);
       })
       .catch(() => {
-        if (!cancelled) setArtist(null);
+        // A failed read is not a missing artist; it said "Artist not found".
+        if (!cancelled) setFailed(true);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -83,7 +87,7 @@ export function ArtistPage() {
     return () => {
       cancelled = true;
     };
-  }, [artistId, revision]);
+  }, [artistId, revision, attempt]);
 
   // A cached photo, if one has already been fetched. Kept in its own effect,
   // off the critical path above: this is a nice-to-have, and must never be
@@ -179,6 +183,10 @@ export function ArtistPage() {
     );
   }
 
+  if (failed && !artist) {
+    return <LoadFailed what="this artist" onRetry={() => setAttempt((value) => value + 1)} />;
+  }
+
   if (!artist) {
     return (
       <EmptyState
@@ -221,7 +229,7 @@ export function ArtistPage() {
             {onlineArtworkEnabled && (
               <IconButton
                 label={photoArtworkId ? 'Look for a different photo' : 'Find a photo online'}
-                size={32}
+                size={36}
                 className="absolute bottom-1 right-1 border border-line bg-surface shadow-card"
                 disabled={findingPhoto}
                 onClick={() => void findPhotoNow()}
@@ -233,10 +241,13 @@ export function ArtistPage() {
                 )}
               </IconButton>
             )}
-            {onlineArtworkEnabled && photoArtworkId && showRemove && (
+            {/* Removing needs no network, so it stays available with online
+                artwork off: turning that off after a wrong match used to
+                leave no way to get rid of the photo. */}
+            {photoArtworkId && showRemove && (
               <IconButton
                 label="Remove this photo"
-                size={32}
+                size={36}
                 className="absolute bottom-1 left-1 border border-line bg-surface text-danger shadow-card"
                 disabled={findingPhoto}
                 onClick={() => void removePhotoNow()}
@@ -311,7 +322,16 @@ export function ArtistPage() {
       )}
 
       <div className="px-4 pt-4 sm:px-6">
-        <SectionHeader title="Tracks" subtitle={trackStats(tracks.length, artist.durationMs)} />
+        {/* Count and length from the same list: the aggregate duration could
+            disagree with the tracks shown after guest credits or a partial
+            rescan. */}
+        <SectionHeader
+          title="Tracks"
+          subtitle={trackStats(
+            tracks.length,
+            tracks.reduce((sum, track) => sum + track.durationMs, 0),
+          )}
+        />
       </div>
     </div>
   );

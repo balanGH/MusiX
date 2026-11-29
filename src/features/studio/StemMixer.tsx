@@ -84,6 +84,9 @@ export function StemMixer({
   useEffect(() => {
     if (job.status !== 'complete' || job.stems.length === 0) return;
 
+    // A new job (or new local sources) starts clean: no leftover error from the last one.
+    setLoadError(null);
+
     const context = new AudioContext({ latencyHint: 'playback' });
     contextRef.current = context;
 
@@ -132,6 +135,18 @@ export function StemMixer({
     for (const channel of channels) {
       if (channel.element.readyState >= HTMLMediaElement.HAVE_METADATA) onReady();
       else channel.element.addEventListener('loadedmetadata', onReady, { once: true });
+      // A stem that cannot load (the server cleaned the job up, a saved file
+      // was deleted, the token was refused) never fires 'loadedmetadata'.
+      // Without this the mixer sat on "Loading stems…" forever, Play disabled.
+      channel.element.addEventListener(
+        'error',
+        () => {
+          if (abort.signal.aborted) return;
+          setReady(false);
+          setLoadError(`The ${channel.name} stem could not be loaded.`);
+        },
+        { once: true, signal: abort.signal },
+      );
     }
 
     // The clock reaching the end ends the mix: stop the rest, flip the
@@ -285,10 +300,13 @@ export function StemMixer({
     setPlaying(false);
   }, []);
 
+  // A start in flight: a second tap meanwhile would interleave two starts.
+  const startingRef = useRef(false);
+
   const toggle = useCallback(async () => {
     const context = contextRef.current;
-    if (!context) return;
-    if (context.state === 'suspended') await context.resume();
+    if (!context || startingRef.current) return;
+    if (context.state !== 'running') await context.resume().catch(() => undefined);
 
     if (playing) {
       pauseAll();
@@ -305,10 +323,22 @@ export function StemMixer({
     // After the mix has ended, Play starts it again from the top.
     const start = clock?.element.ended ? 0 : (clock?.element.currentTime ?? 0);
     for (const channel of channelsRef.current) channel.element.currentTime = start;
-    await Promise.all(channelsRef.current.map((channel) => channel.element.play()));
-    playingRef.current = true;
-    setPlaying(true);
-    notifyAudioSourceChanged();
+    startingRef.current = true;
+    try {
+      await Promise.all(channelsRef.current.map((channel) => channel.element.play()));
+      playingRef.current = true;
+      setPlaying(true);
+    } catch (error) {
+      // One stem refusing to play used to leave the others playing, unsynced,
+      // under a Play icon that could no longer stop them.
+      pauseAll();
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        setLoadError(error instanceof Error ? error.message : 'The stems could not be played.');
+      }
+    } finally {
+      startingRef.current = false;
+      notifyAudioSourceChanged();
+    }
   }, [playing, pauseAll]);
 
   const seek = useCallback((seconds: number) => {
@@ -465,7 +495,9 @@ export function StemMixer({
               </span>
 
               <a
-                href={stemUrl(job.jobId, name)}
+                // The copy on this phone when there is one: the server's may
+                // be unreachable (the point of saving it here).
+                href={sources?.[name] ?? stemUrl(job.jobId, name)}
                 download={`${job.sourceName} - ${name}.mp3`}
                 aria-label={`Download the ${name} stem`}
                 title={`Download the ${name} stem`}

@@ -5,7 +5,7 @@
  * albums and each tile holds an image.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Disc3, Play } from 'lucide-react';
 import { listAlbums, type AlbumSort } from '@core/db/repositories/library';
@@ -17,7 +17,8 @@ import { playerActions } from '@state/playerStore';
 import type { Album } from '@core/types';
 import { Artwork } from '@ui/Artwork';
 import { VirtualGrid } from '@ui/VirtualList';
-import { EmptyState, IconButton, Select, cx } from '@ui/primitives';
+import { EmptyState, IconButton, LoadFailed, Select, Spinner, cx } from '@ui/primitives';
+import { useLoad } from '@ui/useLoad';
 import { PageHeader } from '@ui/PageHeader';
 
 const SORT_OPTIONS: { value: AlbumSort; label: string }[] = [
@@ -34,19 +35,16 @@ export function AlbumsPage() {
   const revision = useLibrary((state) => state.revision);
   const gridSize = useSettings((state) => state.gridSize);
   const patchSettings = useSettings((state) => state.patch);
-  const [albums, setAlbums] = useState<Album[]>([]);
-  const [sort, setSort] = useState<AlbumSort>('name');
+  const sort = useSettings((state) => state.albumSort);
+  const setSort = (value: AlbumSort) => patchSettings({ albumSort: value });
 
-  useEffect(() => {
-    let cancelled = false;
-    const direction = sort === 'addedAt' || sort === 'year' ? 'desc' : 'asc';
-    void listAlbums(sort, direction).then((result) => {
-      if (!cancelled) setAlbums(result);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [sort, revision]);
+  // Until the first read lands, the grid showed its "No albums yet" empty
+  // state; a failed read left it there for good.
+  const load = useLoad(
+    () => listAlbums(sort, sort === 'addedAt' || sort === 'year' ? 'desc' : 'asc'),
+    [sort, revision],
+  );
+  const albums = useMemo<Album[]>(() => load.data ?? [], [load.data]);
 
   const minTileWidth = TILE_WIDTH[gridSize];
   // Caption under the square cover: two lines of title plus the artist line.
@@ -88,8 +86,20 @@ export function AlbumsPage() {
         }
       />
     ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setSort only wraps patchSettings
     [albums.length, sort, gridSize, patchSettings],
   );
+
+  if (load.status === 'loading') {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <Spinner size={20} />
+      </div>
+    );
+  }
+  if (load.status === 'failed' && !load.data) {
+    return <LoadFailed what="your albums" onRetry={load.retry} />;
+  }
 
   return (
     <VirtualGrid

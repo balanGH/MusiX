@@ -62,6 +62,8 @@ let scanRunning = false;
  * copied into OPFS but never indexed.
  */
 const scanQueue = new Map<string, { mode: 'incremental' | 'full'; waiters: (() => void)[] }>();
+/** The scan in flight, so removing its source can wait for it to stop. */
+let activeScan: { sourceId: string; done: Promise<void> } | null = null;
 
 function idleProgress(sourceId: string): ScanProgress {
   return {
@@ -399,6 +401,8 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
       });
     }
     scanRunning = true;
+    let finished: () => void = () => undefined;
+    activeScan = { sourceId, done: new Promise<void>((resolve) => (finished = resolve)) };
     set({ scan: idleProgress(sourceId), error: null });
 
     try {
@@ -429,6 +433,8 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
       set({ scan: null, error: describeError(error) });
     } finally {
       scanRunning = false;
+      activeScan = null;
+      finished();
       const next = scanQueue.entries().next();
       if (!next.done) {
         const [nextId, queued] = next.value;
@@ -457,6 +463,20 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
     const source = get().sources.find((candidate) => candidate.id === sourceId);
     if (!source) return;
     try {
+      // A scan of this source must stop before its rows are removed: left
+      // running, it kept writing tracks and, when it finished, saved the
+      // source back, so the removed folder returned with songs that could no
+      // longer play. Queued scans of it are dropped too.
+      const queued = scanQueue.get(sourceId);
+      if (queued) {
+        scanQueue.delete(sourceId);
+        for (const resolve of queued.waiters) resolve();
+      }
+      if (activeScan?.sourceId === sourceId) {
+        const running = activeScan.done;
+        cancelScan();
+        await running;
+      }
       // Captured before the rows go, so playlist entries pointing at them can
       // be pruned afterwards.
       const removedTrackIds = await trackIdsBySource(sourceId);

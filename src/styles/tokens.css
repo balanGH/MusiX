@@ -46,6 +46,13 @@
   color-scheme: light;
 }
 
+/* Below `sm` the player bar is a compact mini-player (see ui/PlayerBar.tsx). */
+@media (max-width: 639.98px) {
+  :root {
+    --mx-player-height: 64px;
+  }
+}
+
 :root[data-theme='dark'] {
   --mx-bg: 11 11 15;
   --mx-bg-elevated: 18 18 25;

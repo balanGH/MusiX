@@ -43,6 +43,12 @@ import {
 import { OnlineResults } from './OnlineResults';
 
 
+/**
+ * Extra pause before going online, on top of the local search's debounce.
+ * The local search is free; an online one is a real request to the PC.
+ */
+const ONLINE_SEARCH_DELAY_MS = 450;
+
 export function SearchPage() {
   const revision = useLibrary((state) => state.revision);
   const trackCount = useLibrary((state) => state.counts.tracks);
@@ -71,9 +77,14 @@ export function SearchPage() {
 
   const [artistPhotos, setArtistPhotos] = useState<Map<string, string>>(new Map());
 
+  // Focus once, on arrival. It used to re-run on every library change (the
+  // end of a scan), popping the phone keyboard up mid-scroll.
   useEffect(() => {
     inputRef.current?.focus();
-    void searchSuggestions().then(setSuggestions);
+  }, []);
+
+  useEffect(() => {
+    void searchSuggestions().then(setSuggestions, () => undefined);
   }, [revision]);
 
   // Shows a photo already fetched from ArtistPage, if any — never fetches one
@@ -122,6 +133,9 @@ export function SearchPage() {
     setOnlineResults([]);
 
     let cancelled = false;
+    // Aborts the online request too, not just its result: typing a song name
+    // used to leave a backend search running for every keystroke.
+    const abort = new AbortController();
 
     const timer = setTimeout(() => {
       void searchLibrary(trimmed)
@@ -142,16 +156,20 @@ export function SearchPage() {
             return;
           }
 
-          // Nothing locally — search online.
+          // Nothing locally — search online, once typing has paused: each
+          // online search is a real request to the PC.
           setSearchingOnline(true);
+          await new Promise((resolve) => setTimeout(resolve, ONLINE_SEARCH_DELAY_MS));
+          if (cancelled) return;
 
           try {
-            const online = await searchOnline(trimmed);
+            const online = await searchOnline(trimmed, abort.signal);
 
             if (!cancelled) {
               setOnlineResults(online);
             }
           } catch (error) {
+            if (cancelled) return;
             console.error(
               'Online search failed:',
               error,
@@ -182,6 +200,7 @@ export function SearchPage() {
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      abort.abort();
     };
   }, [query, revision, onlineAvailable]);
 
@@ -219,8 +238,8 @@ export function SearchPage() {
         {hasQuery && (
           <IconButton
             label="Clear search"
-            size={28}
-            className="absolute right-2 top-1/2 -translate-y-1/2"
+            size={32}
+            className="mx-tap absolute right-2 top-1/2 -translate-y-1/2"
             onClick={() => {
               setQuery('');
               inputRef.current?.focus();

@@ -22,7 +22,7 @@ import {
   setPositionState,
 } from '../audio/mediaSession';
 import { getArtwork } from '../db/repositories/artwork';
-import { loadSession, saveSession, type PersistedSession } from '../db/repositories/settings';
+import { clearSession, loadSession, saveSession, type PersistedSession } from '../db/repositories/settings';
 import {
   getTrack,
   getTracks,
@@ -122,6 +122,10 @@ class PlayerController {
   /** Track ids preloaded onto the idle deck, to avoid repeat work. */
   private preloadedTrackId: string | null = null;
   private handingOff = false;
+  /** The current track was reached by an automatic advance, not a user action. */
+  private lastLoadAuto = false;
+  /** The crossfade point of the current track has passed. */
+  private fadePointPassed = false;
   private sleepTimer: ReturnType<typeof setTimeout> | null = null;
   private sleepEndsAt: number | null = null;
   /** Set when the sleep timer ran out with "finish the current track" on. */
@@ -154,6 +158,7 @@ class PlayerController {
     audioEngine.on('progress', (snapshot) => this.onProgress(snapshot));
     audioEngine.on('statusChange', (snapshot) => this.onStatusChange(snapshot));
     audioEngine.on('nearEnd', () => void this.onNearEnd());
+    audioEngine.on('fadePoint', () => void this.onFadePoint());
     audioEngine.on('ended', () => void this.onEnded());
     audioEngine.on('error', (payload) => this.onEngineError(payload.message));
 
@@ -219,6 +224,8 @@ class PlayerController {
       // The saved position belongs to the saved track, not whichever replaced it.
       this.positionSec = trackId === savedTrackId ? session.positionSec : 0;
       this.durationSec = (this.track?.durationMs ?? 0) / 1000;
+      // The seek bar read 0:00 / 0:00 until Play, hiding the resume point.
+      this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
       await this.updateNowPlaying();
     }
     this.emitChange();
@@ -335,8 +342,15 @@ class PlayerController {
   }
 
   seek(positionSec: number): void {
-    audioEngine.seek(positionSec);
-    this.positionSec = audioEngine.currentTime;
+    if (audioEngine.hasTrack) {
+      audioEngine.seek(positionSec);
+      this.positionSec = audioEngine.currentTime;
+    } else {
+      // A restored session before the first Play has no element to seek yet.
+      // Remember the position; play() starts from it. Reading the engine here
+      // used to reset it to 0.
+      this.positionSec = Math.max(0, positionSec);
+    }
     this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
     this.persist();
   }
@@ -561,6 +575,14 @@ class PlayerController {
     this.playRecorded = false;
     this.lastTickAt = 0;
     this.error = null;
+    this.lastLoadAuto = options.auto === true;
+    this.fadePointPassed = false;
+
+    // Stop the outgoing song before the awaits below, then note the transport:
+    // a Pause pressed while the file opens changes it, and the load honours
+    // that instead of autoplaying anyway.
+    audioEngine.silenceForLoad();
+    const transport = audioEngine.transportToken;
 
     const track = await getTrack(trackId);
     if (seq !== this.loadSeq) return;
@@ -577,6 +599,9 @@ class PlayerController {
     this.durationSec = track.durationMs / 1000;
     this.positionSec = options.startAtSec ?? 0;
     this.emit('trackChange', { track });
+    // Otherwise the seek bar keeps the previous track's time until the new
+    // element reports its own.
+    this.emit('progress', { positionSec: this.positionSec, durationSec: this.durationSec });
     this.emitChange();
 
     const file = await openTrackFile(track);
@@ -596,9 +621,9 @@ class PlayerController {
       await audioEngine.load(track, file, {
         autoplay: options.autoplay,
         startAtSec: options.startAtSec,
+        transport,
       });
       if (seq !== this.loadSeq) return;
-      this.autoSkips = 0;
       this.preloadedTrackId = null;
       await this.updateNowPlaying();
       if (seq !== this.loadSeq) return;
@@ -637,6 +662,9 @@ class PlayerController {
     // Accumulate only while actually playing, so pausing does not inflate the
     // heard time and turn a glance into a play.
     if (this.status === 'playing') {
+      // Audio is really coming out: the unplayable-file budget starts over.
+      // Not on a resolved load: a decode error arrives after that.
+      if (snapshot.positionSec > 0.5) this.autoSkips = 0;
       const now = Date.now();
       if (this.lastTickAt > 0) this.heardMs += Math.min(now - this.lastTickAt, 2000);
       this.lastTickAt = now;
@@ -693,8 +721,19 @@ class PlayerController {
     if (stale()) return;
     this.preloadedTrackId = track.id;
 
-    // With crossfade on, the overlap starts now.
-    if (audioEngine.getCrossfade() > 0 && !this.stopAfterTrack) await this.performHandoff();
+    // Opened late, after the crossfade should already have begun: start it now.
+    if (this.fadePointPassed && audioEngine.getCrossfade() > 0 && !this.stopAfterTrack) {
+      await this.performHandoff();
+    }
+  }
+
+  /** The crossfade point: start the overlap if the next track is ready. */
+  private async onFadePoint(): Promise<void> {
+    this.fadePointPassed = true;
+    if (this.handingOff || this.stopAfterTrack || audioEngine.getCrossfade() === 0) return;
+    const next = Q.peekNext(this.queue);
+    if (!next || this.preloadedTrackId !== next.trackId) return;
+    await this.performHandoff();
   }
 
   private async onEnded(): Promise<void> {
@@ -728,13 +767,26 @@ class PlayerController {
     this.handingOff = true;
     try {
       const seq = this.loadSeq;
-      const advanced = Q.advance(this.queue, 'auto');
-      if (!advanced) return;
+      const planned = Q.advance(this.queue, 'auto');
+      if (!planned) return;
       const swapped = await audioEngine.handoff();
       // A user skip during the swap has already chosen what plays next.
       if (seq !== this.loadSeq) return;
       if (!swapped) {
         await this.next('auto');
+        return;
+      }
+      this.fadePointPassed = false;
+      this.lastLoadAuto = true;
+      // Advanced from the queue as it is now, not as it was before the await:
+      // "Play next", a removal or a reorder during the swap used to be
+      // overwritten by the stale copy, and a song queued then vanished.
+      const advanced = Q.advance(this.queue, 'auto');
+      if (!advanced || Q.currentTrackId(advanced) !== Q.currentTrackId(planned)) {
+        // What should play next changed under us; play that instead of the
+        // track that was preloaded.
+        if (advanced) this.queue = advanced;
+        await this.loadCurrent({ autoplay: true, auto: true });
         return;
       }
       const handoffSeq = ++this.loadSeq;
@@ -759,6 +811,9 @@ class PlayerController {
 
   private onEngineError(message: string): void {
     this.fail(message);
+    // An undecodable or unsupported file reached by an automatic advance is
+    // skipped like a missing one. It used to stop an album dead overnight.
+    if (this.lastLoadAuto) void this.skipUnplayable();
   }
 
   private fail(message: string): void {
@@ -809,7 +864,11 @@ class PlayerController {
   }
 
   private async saveSession(): Promise<void> {
-    if (this.queue.items.length === 0) return;
+    // An emptied queue must stay empty after a relaunch, not come back.
+    if (this.queue.items.length === 0) {
+      await clearSession();
+      return;
+    }
     const session: PersistedSession = {
       queue: this.queue.items,
       order: this.queue.order,

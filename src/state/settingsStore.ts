@@ -15,6 +15,8 @@ import { persist } from 'zustand/middleware';
 import { flatBands, type EqPresetName } from '@core/audio/equalizer';
 import type { ReplayGainMode } from '@core/audio/engine';
 import { configureServer } from '@core/net/apiBase';
+import type { AlbumSort } from '@core/db/repositories/library';
+import type { TrackSort } from '@core/db/repositories/tracks';
 import type { EqBand } from '@core/types';
 
 export type ThemeChoice = 'system' | 'light' | 'dark' | 'amoled';
@@ -31,6 +33,10 @@ export interface SettingsState {
   listDensity: ListDensity;
   gridSize: GridSize;
   sidebarCollapsed: boolean;
+  /** Sort orders, remembered between visits like density and tile size. */
+  songSort: TrackSort;
+  albumSort: AlbumSort;
+  artistSort: 'name' | 'trackCount';
 
   // ---- Playback (spec §15) ----
   volume: number;
@@ -100,6 +106,9 @@ export const useSettings = create<SettingsState>()(
       listDensity: 'comfortable',
       gridSize: 'medium',
       sidebarCollapsed: false,
+      songSort: 'title',
+      albumSort: 'name',
+      artistSort: 'name',
 
       volume: 0.8,
       muted: false,

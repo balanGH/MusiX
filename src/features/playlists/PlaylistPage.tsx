@@ -8,11 +8,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ListMusic, Sparkles } from 'lucide-react';
+import { ListMusic, Pencil, Sparkles } from 'lucide-react';
 import {
   getPlaylist,
   playlistEntries,
   removePlaylistEntries,
+  updatePlaylist,
 } from '@core/db/repositories/playlists';
 import { getTracks } from '@core/db/repositories/tracks';
 import { materialiseSmartPlaylist } from '@core/playlists/smart';
@@ -21,7 +22,8 @@ import { useLibrary } from '@state/libraryStore';
 import { playerActions } from '@state/playerStore';
 import { useUi } from '@state/uiStore';
 import type { Playlist, PlaylistEntry, SmartRule, Track } from '@core/types';
-import { Button, Chip, EmptyState, Spinner } from '@ui/primitives';
+import { Button, Chip, EmptyState, IconButton, Spinner } from '@ui/primitives';
+import { X } from 'lucide-react';
 import { PageHeader, PlayActions, trackStats } from '@ui/PageHeader';
 import { TrackList } from '@ui/TrackList';
 
@@ -38,6 +40,7 @@ export function PlaylistPage() {
   const [entries, setEntries] = useState<PlaylistEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [editing, setEditing] = useState(false);
   // Every load takes a ticket; only the latest may write state. Without it,
   // switching playlists quickly let the slower (older) read land last.
   const loadTicket = useRef(0);
@@ -126,7 +129,13 @@ export function PlaylistPage() {
       // Its position in the full playlist (which may include entries hidden
       // because their track is gone), for Undo to restore it to.
       const restoreAt = entry.position;
-      await removePlaylistEntries(playlist.id, [entry.id]);
+      try {
+        await removePlaylistEntries(playlist.id, [entry.id]);
+      } catch {
+        // Was an unhandled rejection: the row stayed and nothing was said.
+        toast('Couldn’t remove the track from the playlist.', { kind: 'error' });
+        return;
+      }
       toast('Removed from playlist.', {
         kind: 'success',
         // Undo matters here: removing the wrong row from a long playlist is
@@ -134,16 +143,20 @@ export function PlaylistPage() {
         action: {
           label: 'Undo',
           run: async () => {
-            const { addTracksToPlaylist, movePlaylistEntry } = await import(
-              '@core/db/repositories/playlists'
-            );
-            await addTracksToPlaylist(playlist.id, [entry.trackId]);
-            const current = await playlistEntries(playlist.id);
-            await movePlaylistEntry(
-              playlist.id,
-              current.length - 1,
-              Math.min(restoreAt, current.length - 1),
-            );
+            try {
+              const { addTracksToPlaylist, movePlaylistEntry } = await import(
+                '@core/db/repositories/playlists'
+              );
+              await addTracksToPlaylist(playlist.id, [entry.trackId]);
+              const current = await playlistEntries(playlist.id);
+              await movePlaylistEntry(
+                playlist.id,
+                current.length - 1,
+                Math.min(restoreAt, current.length - 1),
+              );
+            } catch {
+              toast('Couldn’t put the track back.', { kind: 'error' });
+            }
             await load(true);
           },
         },
@@ -204,6 +217,14 @@ export function PlaylistPage() {
                 Copy to playlist
               </Button>
             )}
+            {/* There was no way to fix a typo in a playlist's name short of
+                deleting it and building it again. */}
+            {!playlist.builtin && (
+              <Button variant="ghost" onClick={() => setEditing(true)}>
+                <Pencil className="h-4 w-4" />
+                Edit details
+              </Button>
+            )}
           </>
         }
       />
@@ -241,6 +262,18 @@ export function PlaylistPage() {
   );
 
   return (
+    <>
+    {editing && (
+      <EditPlaylistDialog
+        playlist={playlist}
+        onClose={() => setEditing(false)}
+        onSaved={async () => {
+          setEditing(false);
+          await load(true);
+          useUi.getState().playlistsChanged();
+        }}
+      />
+    )}
     <TrackList
       ids={ids}
       ariaLabel={`Tracks in ${playlist.name}`}
@@ -260,6 +293,102 @@ export function PlaylistPage() {
         />
       }
     />
+    </>
+  );
+}
+
+/** Rename a playlist and edit its description. */
+function EditPlaylistDialog({
+  playlist,
+  onClose,
+  onSaved,
+}: {
+  playlist: Playlist;
+  onClose(): void;
+  onSaved(): Promise<void>;
+}) {
+  const toast = useUi((state) => state.toast);
+  const [name, setName] = useState(playlist.name);
+  const [description, setDescription] = useState(playlist.description ?? '');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const save = async () => {
+    if (!name.trim()) return;
+    setSaving(true);
+    try {
+      await updatePlaylist(playlist.id, { name: name.trim(), description: description.trim() });
+      await onSaved();
+    } catch {
+      toast('Couldn’t save the playlist.', { kind: 'error' });
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="mx-safe-inset-p4 fixed inset-0 z-[70] flex items-end justify-center bg-black/55 animate-fade-in sm:items-center"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="mx-edit-playlist-title"
+        className="w-full max-w-md rounded-panel border border-line bg-bg-elevated p-5 shadow-pop animate-sheet-up sm:animate-slide-up"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <div className="flex items-center justify-between">
+          <h2 id="mx-edit-playlist-title" className="text-base font-semibold">
+            Edit playlist
+          </h2>
+          <IconButton label="Close" size={32} onClick={onClose}>
+            <X className="h-4 w-4" />
+          </IconButton>
+        </div>
+        <label className="mt-4 block text-xs font-medium text-muted" htmlFor="mx-playlist-name">
+          Name
+        </label>
+        <input
+          id="mx-playlist-name"
+          autoFocus
+          value={name}
+          maxLength={120}
+          onChange={(event) => setName(event.target.value)}
+          className="mt-1 h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none focus-visible:border-accent"
+        />
+        <label className="mt-3 block text-xs font-medium text-muted" htmlFor="mx-playlist-description">
+          Description <span className="text-subtle">(optional)</span>
+        </label>
+        <textarea
+          id="mx-playlist-description"
+          value={description}
+          maxLength={500}
+          rows={3}
+          onChange={(event) => setDescription(event.target.value)}
+          className="mt-1 w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none focus-visible:border-accent"
+        />
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" loading={saving} disabled={!name.trim()}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </div>
   );
 }
 

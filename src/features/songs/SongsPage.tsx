@@ -6,13 +6,14 @@
  * on screen (spec §35).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useLoad } from '@ui/useLoad';
 import { Music2 } from 'lucide-react';
 import { trackIdsSorted, type TrackSort } from '@core/db/repositories/tracks';
 import { formatCount } from '@core/utils';
 import { useLibrary } from '@state/libraryStore';
 import { useSettings } from '@state/settingsStore';
-import { EmptyState, Select, Spinner } from '@ui/primitives';
+import { EmptyState, LoadFailed, Select, Spinner } from '@ui/primitives';
 import { PageHeader, PlayActions } from '@ui/PageHeader';
 import { TrackList, useListPlayback } from '@ui/TrackList';
 
@@ -36,23 +37,14 @@ export function SongsPage() {
   const density = useSettings((state) => state.listDensity);
   const patchSettings = useSettings((state) => state.patch);
 
-  const [sort, setSort] = useState<TrackSort>('title');
-  const [ids, setIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const sort = useSettings((state) => state.songSort);
+  const setSort = (value: TrackSort) => patchSettings({ songSort: value });
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    const direction = DESCENDING_BY_DEFAULT.has(sort) ? 'desc' : 'asc';
-    void trackIdsSorted(sort, direction).then((result) => {
-      if (cancelled) return;
-      setIds(result);
-      setLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [sort, revision]);
+  const load = useLoad(
+    () => trackIdsSorted(sort, DESCENDING_BY_DEFAULT.has(sort) ? 'desc' : 'asc'),
+    [sort, revision],
+  );
+  const ids = useMemo<string[]>(() => load.data ?? [], [load.data]);
 
   const playback = useListPlayback(ids);
 
@@ -90,15 +82,19 @@ export function SongsPage() {
         }
       />
     ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setSort only wraps patchSettings
     [total, ids.length, playback, sort, density, patchSettings],
   );
 
-  if (loading && ids.length === 0) {
+  if (load.status === 'loading') {
     return (
       <div className="flex flex-1 items-center justify-center">
         <Spinner size={20} />
       </div>
     );
+  }
+  if (load.status === 'failed' && !load.data) {
+    return <LoadFailed what="your songs" onRetry={load.retry} />;
   }
 
   return (

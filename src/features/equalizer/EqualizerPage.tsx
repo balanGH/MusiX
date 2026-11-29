@@ -19,6 +19,7 @@ import {
   presetBands,
   type EqPresetName,
 } from '@core/audio/equalizer';
+import { usePlayer } from '@state/playerStore';
 import { useSettings } from '@state/settingsStore';
 import { player } from '@core/playback/controller';
 import type { EqBand } from '@core/types';
@@ -44,6 +45,11 @@ export function EqualizerPage() {
     }
   };
 
+  // The filter chain only exists once something has played. Opened before
+  // that, the curve stayed flat until a slider moved; this re-reads it when
+  // playback starts.
+  const graphReady = usePlayer((state) => state.status !== 'idle');
+
   // Read the real response curve whenever the filters change.
   useEffect(() => {
     const equalizer = audioEngine.getEqualizer();
@@ -54,7 +60,7 @@ export function EqualizerPage() {
     // A frame's delay lets the parameter ramps settle before sampling.
     const timer = setTimeout(() => setCurve(equalizer.responseCurve(96)), 60);
     return () => clearTimeout(timer);
-  }, [bands, settings.eqEnabled, settings.eqPreampDb]);
+  }, [bands, settings.eqEnabled, settings.eqPreampDb, graphReady]);
 
   return (
     <div className="mx-scroll flex-1">
@@ -115,7 +121,7 @@ export function EqualizerPage() {
         >
           <ResponseCurve curve={curve} />
 
-          <div className="mt-4 flex items-end justify-between gap-1 sm:gap-3">
+          <div className="mt-4 flex items-end justify-between gap-0.5 sm:gap-3">
             {EQ_FREQUENCIES.map((frequency, index) => (
               <BandSlider
                 key={frequency}
@@ -266,7 +272,7 @@ function BandSlider({
         step={0.5}
         value={gainDb}
         onChange={(event) => onChange(Number.parseFloat(event.target.value))}
-        className="mx-range mx-range-vertical h-36 w-6"
+        className="mx-range mx-range-vertical h-36 w-6 touch:w-8"
         style={{
           ['writingMode' as string]: 'vertical-lr',
           ['direction' as string]: 'rtl',
@@ -281,6 +287,17 @@ function BandSlider({
 /** The measured response of the filter chain. */
 function ResponseCurve({ curve }: { curve: { frequency: number; db: number }[] }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Bumped when the canvas changes size: its pixel buffer is sized at draw
+  // time, so a resize (rotating a phone, a narrower window) stretched it.
+  const [size, setSize] = useState(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver(() => setSize((value) => value + 1));
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -331,7 +348,7 @@ function ResponseCurve({ curve }: { curve: { frequency: number; db: number }[] }
     context.closePath();
     context.fillStyle = `rgb(${accent} / 0.12)`;
     context.fill();
-  }, [curve]);
+  }, [curve, size]);
 
   return (
     <canvas

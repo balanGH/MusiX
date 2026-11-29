@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { GripVertical, ListX, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, GripVertical, ListX, Trash2, X } from 'lucide-react';
 import { getTracks } from '@core/db/repositories/tracks';
 import { formatDuration } from '@core/utils';
 import { playerActions, usePlayer } from '@state/playerStore';
@@ -93,8 +93,10 @@ export function QueuePanel() {
                   item={item}
                   track={tracks.get(item.trackId)}
                   index={index}
+                  count={queue.items.length}
                   isCurrent={item.trackId === currentTrackId && queue.order[queue.cursor] === index}
                   isDropTarget={dropIndex === index}
+                  onMove={(direction) => playerActions.moveInQueue(index, index + direction)}
                   onDragStart={() => setDragIndex(index)}
                   onDragOver={() => setDropIndex(index)}
                   onDrop={() => onDrop(index)}
@@ -131,8 +133,11 @@ interface QueueRowProps {
   item: QueueItem;
   track: Track | undefined;
   index: number;
+  count: number;
   isCurrent: boolean;
   isDropTarget: boolean;
+  /** Move one place up (-1) or down (+1): the touch substitute for drag. */
+  onMove(direction: -1 | 1): void;
   onDragStart(): void;
   onDragOver(): void;
   onDrop(): void;
@@ -142,8 +147,11 @@ interface QueueRowProps {
 function QueueRow({
   item,
   track,
+  index,
+  count,
   isCurrent,
   isDropTarget,
+  onMove,
   onDragStart,
   onDragOver,
   onDrop,
@@ -203,6 +211,29 @@ function QueueRow({
 
       <span className="shrink-0 text-2xs tabular-nums text-subtle">
         {track ? formatDuration(track.durationMs) : ''}
+      </span>
+
+      {/* HTML5 drag and drop does not exist on a touch screen, so there the
+          order is changed with these instead. Hidden where dragging works. */}
+      <span className="hidden shrink-0 touch:inline-flex">
+        <IconButton
+          label={`Move ${track?.title ?? 'track'} up`}
+          size={28}
+          disabled={index === 0}
+          onClick={() => onMove(-1)}
+          className="mx-tap"
+        >
+          <ChevronUp className="h-3.5 w-3.5" />
+        </IconButton>
+        <IconButton
+          label={`Move ${track?.title ?? 'track'} down`}
+          size={28}
+          disabled={index >= count - 1}
+          onClick={() => onMove(1)}
+          className="mx-tap"
+        >
+          <ChevronDown className="h-3.5 w-3.5" />
+        </IconButton>
       </span>
 
       <IconButton

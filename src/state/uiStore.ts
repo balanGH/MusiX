@@ -48,6 +48,11 @@ export interface UiState {
    * (the add-to-playlist sheet), so open playlist views know to reload.
    */
   playlistsRevision: number;
+  /**
+   * Bumped whenever a track is favourited or unfavourited, from anywhere, so
+   * the Favourites page, Home and the sidebar count can follow.
+   */
+  favoritesRevision: number;
 
   toast(message: string, options?: { kind?: ToastKind; action?: Toast['action']; durationMs?: number }): string;
   dismissToast(id: string): void;
@@ -59,6 +64,7 @@ export interface UiState {
   openAddToPlaylist(trackIds: readonly string[]): void;
   closeAddToPlaylist(): void;
   playlistsChanged(): void;
+  favoritesChanged(): void;
 }
 
 const DEFAULT_DURATION: Record<ToastKind, number> = {
@@ -78,6 +84,7 @@ export const useUi = create<UiState>()((set, get) => ({
   confirm: null,
   addToPlaylistFor: null,
   playlistsRevision: 0,
+  favoritesRevision: 0,
 
   toast(message, options = {}) {
     const kind = options.kind ?? 'info';
@@ -141,6 +148,10 @@ export const useUi = create<UiState>()((set, get) => ({
 
   playlistsChanged() {
     set((state) => ({ playlistsRevision: state.playlistsRevision + 1 }));
+  },
+
+  favoritesChanged() {
+    set((state) => ({ favoritesRevision: state.favoritesRevision + 1 }));
   },
 }));
 

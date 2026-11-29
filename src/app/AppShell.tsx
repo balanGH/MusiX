@@ -34,6 +34,8 @@ export function AppShell() {
   const patchSettings = useSettings((state) => state.patch);
   const mobileNavOpen = useUi((state) => state.mobileNavOpen);
   const setMobileNavOpen = useUi((state) => state.setMobileNavOpen);
+  const favoritesRevision = useUi((state) => state.favoritesRevision);
+  const refreshCounts = useLibrary((state) => state.refreshCounts);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -59,6 +61,11 @@ export function AppShell() {
       navigate('/welcome', { replace: true });
     }
   }, [ready, sources.length, location.pathname, navigate]);
+
+  // The sidebar's Favourites count, after a heart is toggled anywhere.
+  useEffect(() => {
+    if (favoritesRevision > 0) void refreshCounts();
+  }, [favoritesRevision, refreshCounts]);
 
   // Close the mobile drawer whenever the route changes.
   useEffect(() => {

@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   Database,
@@ -48,6 +49,7 @@ export function SettingsPage() {
   const counts = useLibrary((state) => state.counts);
   const forgetSource = useLibrary((state) => state.forgetSource);
   const scanSource = useLibrary((state) => state.scanSource);
+  const scanningId = useLibrary((state) => state.scan?.sourceId ?? null);
   const toast = useUi((state) => state.toast);
   const confirm = useUi((state) => state.requestConfirm);
 
@@ -98,7 +100,7 @@ export function SettingsPage() {
           </Row>
 
           <Row label="Accent colour">
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 touch:gap-3">
               {ACCENT_CHOICES.map((choice) => (
                 <button
                   key={choice.rgb}
@@ -107,8 +109,9 @@ export function SettingsPage() {
                   title={choice.name}
                   onClick={() => settings.setAccent(choice.rgb)}
                   style={{ backgroundColor: `rgb(${choice.rgb})` }}
+                  // `mx-tap` gives the 28px swatch a 44px touch target.
                   className={cx(
-                    'h-7 w-7 rounded-full transition',
+                    'mx-tap h-7 w-7 rounded-full transition',
                     settings.accent === choice.rgb
                       ? 'ring-2 ring-text ring-offset-2 ring-offset-bg'
                       : 'hover:scale-110',
@@ -162,9 +165,11 @@ export function SettingsPage() {
           </Row>
           <p className="pb-3 text-2xs text-subtle">
             The equaliser, crossfade and volume normalisation live on the{' '}
-            <a href="/equalizer" className="text-accent hover:underline">
+            {/* A router link: a plain <a href> reloaded the whole app, which
+                stopped playback and dropped the queue. */}
+            <Link to="/equalizer" className="text-accent hover:underline">
               Equaliser page
-            </a>
+            </Link>
             .
           </p>
         </Section>
@@ -198,9 +203,17 @@ export function SettingsPage() {
                       Folders
                     </Button>
                   )}
-                  {/* For the phone library a rescan re-queries Android's media index. */}
-                  <Button size="sm" variant="ghost" onClick={() => void scanSource(source.id, 'full')}>
-                    Rescan
+                  {/* For the phone library a rescan re-queries Android's media
+                      index. Busy while this source scans: each extra tap used
+                      to queue another full scan, with no progress shown here. */}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    loading={scanningId === source.id}
+                    disabled={scanningId !== null}
+                    onClick={() => void scanSource(source.id, 'full')}
+                  >
+                    {scanningId === source.id ? 'Scanning…' : 'Rescan'}
                   </Button>
                   <Button
                     size="sm"

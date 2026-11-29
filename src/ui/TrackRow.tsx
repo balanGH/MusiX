@@ -185,13 +185,16 @@ export const TrackRow = memo(function TrackRow({
       {menuItems.length > 0 && (
         <Menu
           items={menuItems}
-          trigger={({ toggle, ref }) => (
+          title={track.title}
+          subtitle={track.artist}
+          trigger={({ toggle, ref, ...aria }) => (
             <IconButton
               ref={ref}
               label={`More actions for ${track.title}`}
               size={30}
               onClick={toggle}
               className="mx-tap opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 touch:opacity-100"
+              {...aria}
             >
               <MoreHorizontal className="h-4 w-4" />
             </IconButton>

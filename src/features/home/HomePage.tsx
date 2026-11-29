@@ -31,7 +31,7 @@ import { playerActions, usePlayer } from '@state/playerStore';
 import { useUi } from '@state/uiStore';
 import type { Album, Track } from '@core/types';
 import { Artwork } from '@ui/Artwork';
-import { Button, SectionHeader, Skeleton, cx } from '@ui/primitives';
+import { Button, LoadFailed, SectionHeader, Skeleton, cx } from '@ui/primitives';
 import { AlbumCard } from '../albums/AlbumsPage';
 
 interface HomeData {
@@ -49,16 +49,21 @@ export function HomePage() {
   const scanAll = useLibrary((state) => state.scanAll);
   const addFolder = useLibrary((state) => state.addFolder);
   const scan = useLibrary((state) => state.scan);
+  const sourceCount = useLibrary((state) => state.sources.length);
+  const favoritesRevision = useUi((state) => state.favoritesRevision);
   const currentTrack = usePlayer((state) => state.track);
   const toast = useUi((state) => state.toast);
   const navigate = useNavigate();
   const backend = useBackendFeatures();
 
   const [data, setData] = useState<HomeData | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([
+    setFailed(false);
+    Promise.all([
       recentlyPlayed(20),
       recentlyAdded(20),
       mostPlayed(20),
@@ -74,11 +79,14 @@ export function HomePage() {
         favorites: faves,
         newAlbums: albums,
       });
+    }).catch(() => {
+      // Was uncaught: the loading rows stayed on screen for good.
+      if (!cancelled) setFailed(true);
     });
     return () => {
       cancelled = true;
     };
-  }, [revision, currentTrack?.id]);
+  }, [revision, currentTrack?.id, favoritesRevision, attempt]);
 
   const greeting = greetingForNow();
 
@@ -101,7 +109,9 @@ export function HomePage() {
         <Button
           variant="secondary"
           onClick={() => void scanAll('incremental')}
-          disabled={scan !== null || counts.tracks === 0}
+          // Not `counts.tracks === 0`: a folder whose first scan failed, or
+          // lost permission, has no tracks yet, and rescanning is the fix.
+          disabled={scan !== null || sourceCount === 0}
           loading={scan !== null}
         >
           <RefreshCw className="h-4 w-4" />
@@ -133,7 +143,9 @@ export function HomePage() {
         )}
       </div>
 
-      {!data ? (
+      {!data && failed ? (
+        <LoadFailed what="your home page" onRetry={() => setAttempt((value) => value + 1)} />
+      ) : !data ? (
         <LoadingRows />
       ) : (
         <>

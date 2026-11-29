@@ -12,6 +12,7 @@ import { create } from 'zustand';
 import { player, type PlayerState } from '@core/playback/controller';
 import { audioEngine } from '@core/audio/engine';
 import { useSettings } from './settingsStore';
+import { useUi } from './uiStore';
 import type { QueueItem, RepeatMode, Track } from '@core/types';
 
 interface PlayerStore {
@@ -107,14 +108,26 @@ export function initPlayer(): void {
 // volume/mute changes are written back to settings in one place.
 // ---------------------------------------------------------------------------
 
+/**
+ * Start the audio graph inside the tap that asked for sound. Every action
+ * below that can start playback calls this synchronously, before any await;
+ * see `audioEngine.prime`.
+ */
+function primed<T>(run: () => T): T {
+  audioEngine.prime();
+  return run();
+}
+
 export const playerActions = {
   playTracks: (trackIds: readonly string[], startIndex = 0, shuffle?: boolean) =>
-    player.playTracks(trackIds, { startIndex, ...(shuffle === undefined ? {} : { shuffle }) }),
+    primed(() =>
+      player.playTracks(trackIds, { startIndex, ...(shuffle === undefined ? {} : { shuffle }) }),
+    ),
 
-  playTrack: (trackId: string) => player.playTrack(trackId),
-  toggle: () => player.toggle(),
-  next: () => player.next('user'),
-  previous: () => player.previous(),
+  playTrack: (trackId: string) => primed(() => player.playTrack(trackId)),
+  toggle: () => primed(() => player.toggle()),
+  next: () => primed(() => player.next('user')),
+  previous: () => primed(() => player.previous()),
   seek: (positionSec: number) => player.seek(positionSec),
   stop: () => player.stop(),
 
@@ -126,7 +139,12 @@ export const playerActions = {
    * player bar and Now Playing — both reading `usePlayer().track.favorite` —
    * actually see the change instead of the click silently doing nothing.
    */
-  setFavorite: (trackId: string, favorite: boolean) => player.setFavorite(trackId, favorite),
+  async setFavorite(trackId: string, favorite: boolean) {
+    await player.setFavorite(trackId, favorite);
+    // Lists holding their own copy of the track (Favourites, Home, the
+    // sidebar count) reload from this.
+    useUi.getState().favoritesChanged();
+  },
 
   setVolume(value: number) {
     useSettings.setState({ volume: value, muted: false });
@@ -155,7 +173,7 @@ export const playerActions = {
   addToQueue: (trackIds: readonly string[]) => player.addToQueue(trackIds),
   removeFromQueue: (itemUid: string) => player.removeFromQueue(itemUid),
   moveInQueue: (from: number, to: number) => player.moveInQueue(from, to),
-  jumpToQueueItem: (itemUid: string) => player.jumpTo(itemUid),
+  jumpToQueueItem: (itemUid: string) => primed(() => player.jumpTo(itemUid)),
   clearQueue: () => player.clearQueue(),
   clearUpcoming: () => player.clearUpcoming(),
 

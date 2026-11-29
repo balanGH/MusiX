@@ -1,16 +1,9 @@
-import { useState } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 
-import {
-  getOnlineDownloadFile,
-  getOnlineDownloadStatus,
-  startOnlineDownload,
-  type OnlineSong,
-} from './onlineDownloader';
+import { type OnlineSong } from './onlineDownloader';
+import { useDownloads } from './downloadStore';
 
-import { useLibrary } from '@state/libraryStore';
 import { useSettings } from '@state/settingsStore';
-import { useUi } from '@state/uiStore';
 import { Button } from '@ui/primitives';
 
 interface Props {
@@ -18,66 +11,15 @@ interface Props {
 }
 
 export function OnlineResults({ results }: Props) {
-  const importDownloadedFile = useLibrary((state) => state.importDownloadedFile);
   const wantLyrics = useSettings((state) => state.onlineLyrics);
-  const toast = useUi((state) => state.toast);
+  // In a store, not this component: Search remounts this list on every
+  // keystroke, which used to drop the progress and allow a second download.
+  const active = useDownloads((state) => state.active);
+  const start = useDownloads((state) => state.start);
+  const downloading = active?.songId ?? null;
+  const progress = active?.progress ?? 0;
 
-  const [downloading, setDownloading] = useState<string | null>(null);
-  const [progress, setProgress] = useState(0);
-
-  async function handleDownload(song: OnlineSong) {
-    if (downloading) {
-      return;
-    }
-
-    try {
-      setDownloading(song.id);
-      setProgress(0);
-
-      const { jobId } = await startOnlineDownload(song.url, { lyrics: wantLyrics });
-
-      let status = await getOnlineDownloadStatus(jobId);
-      while (status.status !== 'complete') {
-        if (status.status === 'error') {
-          throw new Error(status.error || 'Download failed.');
-        }
-
-        setProgress(status.progress ?? 0);
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        status = await getOnlineDownloadStatus(jobId);
-      }
-
-      setProgress(100);
-
-      // Copy the finished MP3 into the library, exactly as a manually
-      // imported file would be — so it shows up and plays right away. All
-      // downloads accumulate into one shared "Downloads" source; the file's
-      // own name (already "Title - Artist" from the backend) is what's used
-      // for the file itself, so there is no display name to pass through here.
-      const file = await getOnlineDownloadFile(jobId);
-      const result = await importDownloadedFile(file);
-
-      if (!result.added) {
-        throw new Error(result.message || 'Could not add the download to your library.');
-      }
-
-      toast(
-        status.lyrics === 'synced'
-          ? `Added “${status.title ?? song.title}” with synced lyrics.`
-          : status.lyrics === 'plain'
-            ? `Added “${status.title ?? song.title}” with lyrics.`
-            : `Added “${status.title ?? song.title}” to your library.`,
-        { kind: 'success' },
-      );
-    } catch (error) {
-      // A toast, not `alert()`: it matches the rest of the app and does not
-      // block the page while a second download is running.
-      toast(error instanceof Error ? error.message : 'Download failed.', { kind: 'error' });
-    } finally {
-      setDownloading(null);
-      setProgress(0);
-    }
-  }
+  const handleDownload = (song: OnlineSong) => start(song, { lyrics: wantLyrics });
 
   if (results.length === 0) {
     return null;

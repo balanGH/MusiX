@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -28,22 +28,44 @@ import { formatBytes, formatCount, formatDurationLong, formatQuality } from '@co
 import { useLibrary } from '@state/libraryStore';
 import { playerActions } from '@state/playerStore';
 import type { DuplicateGroup, Track } from '@core/types';
-import { Button, Chip, EmptyState, ProgressBar, Spinner, cx } from '@ui/primitives';
+import { Button, Chip, EmptyState, LoadFailed, ProgressBar, Spinner, cx } from '@ui/primitives';
 import { PageHeader } from '@ui/PageHeader';
 import { TrackList } from '@ui/TrackList';
 
 type Focus = 'none' | 'metadata' | 'artwork' | 'lyrics' | 'unreadable' | 'duplicates';
 
+const FOCUSES: readonly Focus[] = ['metadata', 'artwork', 'lyrics', 'unreadable', 'duplicates'];
+
 export function HealthPage() {
   const revision = useLibrary((state) => state.revision);
   const [detail, setDetail] = useState<HealthDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [focus, setFocus] = useState<Focus>('none');
+  const [failed, setFailed] = useState(false);
+  // In the URL, not component state, so the browser's (and Android's) Back
+  // returns from a drill-down to the overview instead of leaving the page.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requested = searchParams.get('focus') as Focus | null;
+  const focus: Focus = requested && FOCUSES.includes(requested) ? requested : 'none';
+  const setFocus = useCallback(
+    (next: Focus) => {
+      // Leaving a drill-down replaces it, so Back from the overview leaves.
+      if (next === 'none') setSearchParams({}, { replace: true });
+      else setSearchParams({ focus: next });
+    },
+    [setSearchParams],
+  );
 
   const compute = useCallback(async () => {
     setLoading(true);
-    setDetail(await computeLibraryHealth());
-    setLoading(false);
+    try {
+      setDetail(await computeLibraryHealth());
+      setFailed(false);
+    } catch {
+      // Was uncaught: "Checking your library…" stayed up forever.
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -59,7 +81,9 @@ export function HealthPage() {
     );
   }
 
-  if (!detail) return null;
+  if (!detail) {
+    return failed ? <LoadFailed what="the library health report" onRetry={() => void compute()} /> : null;
+  }
 
   const { health } = detail;
 

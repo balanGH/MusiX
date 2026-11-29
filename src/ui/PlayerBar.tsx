@@ -32,7 +32,7 @@ import { playerActions, usePlayer, usePlayerPosition } from '@state/playerStore'
 import { useSettings } from '@state/settingsStore';
 import { useUi } from '@state/uiStore';
 import { Artwork } from './Artwork';
-import { IconButton, Slider, cx } from './primitives';
+import { IconButton, Slider, Spinner, cx } from './primitives';
 
 export function PlayerBar() {
   const track = usePlayer((state) => state.track);
@@ -50,8 +50,13 @@ export function PlayerBar() {
     <div
       // `mx-player-bar` (tokens.css) sets the height and, from `md` up where
       // there is no tab bar below it, the home-indicator inset.
-      className="mx-player-bar relative z-30 flex shrink-0 items-center gap-3 border-t border-line bg-bg-elevated px-3 sm:px-4"
+      className="mx-player-bar relative z-30 shrink-0 border-t border-line bg-bg-elevated"
     >
+      {/* ---- Phone: a mini-player. Tap it for the full Now Playing view. ---- */}
+      <MiniPlayer playing={playing} loading={loading} onOpen={() => setNowPlaying(true)} />
+
+      {/* ---- Tablet and desktop: the full bar. ---- */}
+      <div className="hidden h-full items-center gap-3 px-4 sm:flex">
       {/* ---- Now playing ---- */}
       <div className="flex min-w-0 flex-1 items-center gap-3 sm:w-[30%] sm:flex-none">
         {track ? (
@@ -155,6 +160,93 @@ export function PlayerBar() {
         </IconButton>
         <VolumeControl />
       </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The phone layout of the player bar.
+ *
+ * At 360 px the full bar's three columns left the seek bar about 80 px wide
+ * between its two time labels, and the title a dozen characters. A mini-player
+ * is the pattern phones expect: artwork, title and artist (tap for Now
+ * Playing), play/pause and next at a 44 px size, and a hairline progress
+ * indicator along the top edge instead of a seek bar — seeking lives in Now
+ * Playing, where there is room to do it accurately.
+ */
+function MiniPlayer({
+  playing,
+  loading,
+  onOpen,
+}: {
+  playing: boolean;
+  loading: boolean;
+  onOpen(): void;
+}) {
+  const track = usePlayer((state) => state.track);
+
+  return (
+    <div className="flex h-full items-center gap-2 px-3 sm:hidden">
+      <ProgressLine />
+      {track ? (
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`Open now playing: ${track.title} by ${track.artist}`}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left active:bg-surface-hover"
+        >
+          <Artwork artworkId={track.artworkId} name={track.album} size={44} rounded="md" decorative />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-text">{track.title}</span>
+            <span className="block truncate text-xs text-muted">{track.artist}</span>
+          </span>
+        </button>
+      ) : (
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="h-11 w-11 shrink-0 rounded-lg bg-surface-hover" />
+          <span className="truncate text-sm text-subtle">Nothing playing</span>
+        </div>
+      )}
+
+      <IconButton
+        label={playing ? 'Pause' : 'Play'}
+        size={44}
+        variant="accent"
+        disabled={!track}
+        onClick={() => void playerActions.toggle()}
+      >
+        {loading ? (
+          <Spinner size={18} />
+        ) : playing ? (
+          <Pause className="h-5 w-5 fill-current" />
+        ) : (
+          <Play className="ml-0.5 h-5 w-5 fill-current" />
+        )}
+      </IconButton>
+      <IconButton
+        label="Next track"
+        size={40}
+        disabled={!track}
+        onClick={() => void playerActions.next()}
+      >
+        <SkipForward className="h-5 w-5 fill-current" />
+      </IconButton>
+    </div>
+  );
+}
+
+/** Hairline progress along the top of the mini-player; its own subscription. */
+function ProgressLine() {
+  const positionSec = usePlayerPosition((state) => state.positionSec);
+  const durationSec = usePlayerPosition((state) => state.durationSec);
+  const fraction = durationSec > 0 ? Math.min(1, positionSec / durationSec) : 0;
+  return (
+    <div aria-hidden="true" className="absolute inset-x-0 top-0 h-0.5 bg-line">
+      <div
+        className="h-full bg-accent transition-[width] duration-300 ease-linear"
+        style={{ width: `${fraction * 100}%` }}
+      />
     </div>
   );
 }
