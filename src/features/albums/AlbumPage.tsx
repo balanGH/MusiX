@@ -25,6 +25,7 @@ export function AlbumPage() {
   const revision = useLibrary((state) => state.revision);
   const navigate = useNavigate();
   const openAddToPlaylist = useUi((state) => state.openAddToPlaylist);
+  const toast = useUi((state) => state.toast);
   const currentTrackId = usePlayer((state) => state.track?.id ?? null);
   const isPlaying = usePlayer((state) => state.status === 'playing');
 
@@ -129,8 +130,14 @@ export function AlbumPage() {
         }
         stats={
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {album.year && <span>{album.year}</span>}
-            <span>·</span>
+            {/* The separator only with a year before it: an album without
+                one showed a stray leading "·". */}
+            {album.year && (
+              <>
+                <span>{album.year}</span>
+                <span>·</span>
+              </>
+            )}
             <span>{trackStats(tracks.length, totalDuration)}</span>
             {album.genres.length > 0 && (
               <>
@@ -209,7 +216,16 @@ export function AlbumPage() {
                         // this row happens to be the currently-playing track,
                         // the player bar and Now Playing need to hear about it
                         // too, or their heart silently stops reflecting reality.
-                        void playerActions.setFavorite(track.id, !track.favorite);
+                        // A failed write flips the heart back rather than
+                        // leaving it showing a state that was never saved.
+                        playerActions.setFavorite(track.id, !track.favorite).catch(() => {
+                          setTracks((current) =>
+                            current.map((row) =>
+                              row.id === track.id ? { ...row, favorite: track.favorite } : row,
+                            ),
+                          );
+                          toast('Couldn’t update the favourite.', { kind: 'error' });
+                        });
                       }}
                       menuItems={trackMenuItems({
                         onPlayNext: () => playerActions.playNext([track.id]),

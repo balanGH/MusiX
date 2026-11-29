@@ -21,7 +21,7 @@ import { formatCount } from '@core/utils';
 import { useLibrary } from '@state/libraryStore';
 import { playerActions } from '@state/playerStore';
 import type { Folder as FolderRecord, Track } from '@core/types';
-import { EmptyState, Spinner, cx } from '@ui/primitives';
+import { EmptyState, LoadFailed, Spinner, cx } from '@ui/primitives';
 import { PageHeader, PlayActions } from '@ui/PageHeader';
 import { TrackList } from '@ui/TrackList';
 
@@ -44,10 +44,13 @@ export function FoldersPage() {
   const [children, setChildren] = useState<FolderRecord[]>([]);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setFailed(false);
 
     void Promise.all([
       childFolders(currentId),
@@ -66,6 +69,8 @@ export function FoldersPage() {
         setChildren([]);
         setTracks([]);
         setBreadcrumb([]);
+        // Shown as a failure, not as "This folder is empty".
+        setFailed(true);
         setLoading(false);
       },
     );
@@ -73,7 +78,7 @@ export function FoldersPage() {
     return () => {
       cancelled = true;
     };
-  }, [currentId, revision]);
+  }, [currentId, revision, attempt]);
 
   const ids = useMemo(() => tracks.map((track) => track.id), [tracks]);
 
@@ -141,6 +146,10 @@ export function FoldersPage() {
     </div>
   );
 
+  if (failed) {
+    return <LoadFailed what="this folder" onRetry={() => setAttempt((value) => value + 1)} />;
+  }
+
   if (loading && children.length === 0 && tracks.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center">
@@ -196,7 +205,7 @@ function Breadcrumb({
         type="button"
         onClick={() => onNavigate(null)}
         className={cx(
-          'rounded px-1 py-0.5 hover:text-text hover:underline',
+          'mx-tap rounded px-1 py-0.5 hover:text-text hover:underline',
           items.length === 0 ? 'font-medium text-text' : 'text-muted',
         )}
       >
@@ -209,7 +218,7 @@ function Breadcrumb({
             type="button"
             onClick={() => onNavigate(folder.id)}
             className={cx(
-              'max-w-[12rem] truncate rounded px-1 py-0.5 hover:text-text hover:underline',
+              'mx-tap max-w-[12rem] truncate rounded px-1 py-0.5 hover:text-text hover:underline',
               index === items.length - 1 ? 'font-medium text-text' : 'text-muted',
             )}
           >

@@ -19,11 +19,19 @@ import {
   setDownloadPath,
   type DownloadPath,
 } from '@features/search/onlineDownloader';
+import { useServerStatus } from '@core/net/serverStatus';
+import { useSettings } from '@state/settingsStore';
 import { useUi } from '@state/uiStore';
 import { Button, Spinner, cx } from '@ui/primitives';
 
 export function DownloadFolderSection() {
   const toast = useUi((state) => state.toast);
+  // Re-read when the server changes or comes up: the PC server section sits
+  // right above this one, and after "Save and test" succeeded this section
+  // stayed hidden until Settings was reopened.
+  const serverUrl = useSettings((state) => state.serverUrl);
+  const serverToken = useSettings((state) => state.serverToken);
+  const serverState = useServerStatus((state) => state.result?.state ?? null);
 
   const [current, setCurrent] = useState<DownloadPath | null>(null);
   const [draft, setDraft] = useState('');
@@ -49,7 +57,7 @@ export function DownloadFolderSection() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [serverUrl, serverToken, serverState]);
 
   const save = async (path: string) => {
     setSaving(true);

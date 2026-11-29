@@ -36,11 +36,12 @@ export interface DownloadJob {
 
 export async function searchOnline(
     query: string,
+    signal?: AbortSignal,
 ): Promise<OnlineSong[]> {
 
     const response = await fetch(
         apiUrl(`/online/search?q=${encodeURIComponent(query)}`),
-        { headers: apiHeaders() },
+        { headers: apiHeaders(), signal },
     );
 
     if (!response.ok) {

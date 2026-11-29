@@ -6,7 +6,8 @@
  * in core/db/schema.ts about why booleans became nullable timestamps.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useLoad } from '@ui/useLoad';
 import { Heart } from 'lucide-react';
 import { favorites } from '@core/db/repositories/tracks';
 import { formatDurationLong } from '@core/utils';
@@ -14,28 +15,18 @@ import { useLibrary } from '@state/libraryStore';
 import { useUi } from '@state/uiStore';
 import { playerActions } from '@state/playerStore';
 import type { Track } from '@core/types';
-import { Button, EmptyState, Spinner } from '@ui/primitives';
+import { Button, EmptyState, LoadFailed, Spinner } from '@ui/primitives';
 import { PageHeader, PlayActions, trackStats } from '@ui/PageHeader';
 import { TrackList } from '@ui/TrackList';
 
 export function FavoritesPage() {
   const revision = useLibrary((state) => state.revision);
   const openAddToPlaylist = useUi((state) => state.openAddToPlaylist);
-  const [tracks, setTracks] = useState<Track[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    void favorites().then((result) => {
-      if (cancelled) return;
-      setTracks(result);
-      setLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [revision]);
+  // Bumped by every heart toggle, wherever it happens. Without it an
+  // un-hearted song stayed in this list, and in the stats, until you left.
+  const favoritesRevision = useUi((state) => state.favoritesRevision);
+  const load = useLoad(() => favorites(), [revision, favoritesRevision]);
+  const tracks = useMemo<Track[]>(() => load.data ?? [], [load.data]);
 
   const ids = useMemo(() => tracks.map((track) => track.id), [tracks]);
   const totalDuration = useMemo(
@@ -43,12 +34,15 @@ export function FavoritesPage() {
     [tracks],
   );
 
-  if (loading) {
+  if (load.status === 'loading') {
     return (
       <div className="flex flex-1 items-center justify-center">
         <Spinner size={20} />
       </div>
     );
+  }
+  if (load.status === 'failed' && !load.data) {
+    return <LoadFailed what="your favourites" onRetry={load.retry} />;
   }
 
   const header = (

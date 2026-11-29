@@ -295,6 +295,41 @@ export function EmptyState({ icon, title, body, action, className }: EmptyStateP
   );
 }
 
+/**
+ * A page whose data could not be read, with a way to try again. The same
+ * wording everywhere, so a failed read never passes for an empty library.
+ */
+export function LoadFailed({
+  what,
+  onRetry,
+  className,
+}: {
+  /** What failed to load, e.g. "your albums". */
+  what: string;
+  onRetry(): void;
+  className?: string;
+}) {
+  return (
+    <EmptyState
+      className={className}
+      icon={
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m21.73 18-8-14a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+        </svg>
+      }
+      title={`Couldn’t load ${what}`}
+      body="Something went wrong reading your library on this device. Your music files are not affected."
+      action={
+        <Button variant="secondary" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    />
+  );
+}
+
 /** Neutral placeholder while a list or grid loads. */
 export function Skeleton({ className }: { className?: string }) {
   return <div className={cx('animate-pulse rounded-md bg-surface-hover', className)} />;

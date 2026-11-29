@@ -133,6 +133,8 @@ export async function runScan(
   // Counted from the store rather than `trackCount + added - removed`: the
   // delta form double-counts whenever two scans of a source overlap.
   const trackCount = (await trackIdsBySource(source.id)).length;
+  // Removed while this scan ran: writing the record back would resurrect it.
+  if (!(await getSource(source.id))) return record;
   await putSource({
     ...source,
     lastScanAt: record.finishedAt ?? Date.now(),

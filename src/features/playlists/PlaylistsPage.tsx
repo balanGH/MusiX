@@ -15,7 +15,7 @@ import { formatCount, formatDurationLong } from '@core/utils';
 import { useUi } from '@state/uiStore';
 import type { Playlist } from '@core/types';
 import { Artwork } from '@ui/Artwork';
-import { Button, Chip, EmptyState, IconButton, SectionHeader, Spinner, cx } from '@ui/primitives';
+import { Button, Chip, EmptyState, IconButton, LoadFailed, SectionHeader, Spinner, cx } from '@ui/primitives';
 import { PageHeader } from '@ui/PageHeader';
 
 export function PlaylistsPage() {
@@ -26,12 +26,20 @@ export function PlaylistsPage() {
 
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
 
+  // A failed read used to leave the spinner up forever.
   const load = useCallback(async () => {
-    setPlaylists(await listPlaylists());
-    setLoading(false);
+    try {
+      setPlaylists(await listPlaylists());
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -41,11 +49,15 @@ export function PlaylistsPage() {
   const create = async () => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    const playlist = await createPlaylist({ name: trimmed });
-    setName('');
-    setCreating(false);
-    await load();
-    navigate(`/playlists/${playlist.id}`);
+    try {
+      const playlist = await createPlaylist({ name: trimmed });
+      setName('');
+      setCreating(false);
+      await load();
+      navigate(`/playlists/${playlist.id}`);
+    } catch {
+      toast('Couldn’t create the playlist.', { kind: 'error' });
+    }
   };
 
   const remove = async (playlist: Playlist) => {
@@ -57,9 +69,15 @@ export function PlaylistsPage() {
       destructive: true,
     });
     if (!ok) return;
-    await deletePlaylist(playlist.id);
-    await load();
-    toast(`Deleted “${playlist.name}”.`, { kind: 'success' });
+    try {
+      // Said "Deleted" even when nothing was deleted.
+      const deleted = await deletePlaylist(playlist.id);
+      await load();
+      if (deleted) toast(`Deleted “${playlist.name}”.`, { kind: 'success' });
+      else toast(`“${playlist.name}” was already gone.`, { kind: 'info' });
+    } catch {
+      toast(`Couldn’t delete “${playlist.name}”.`, { kind: 'error' });
+    }
   };
 
   if (loading) {
@@ -67,6 +85,17 @@ export function PlaylistsPage() {
       <div className="flex flex-1 items-center justify-center">
         <Spinner size={20} />
       </div>
+    );
+  }
+  if (failed && playlists.length === 0) {
+    return (
+      <LoadFailed
+        what="your playlists"
+        onRetry={() => {
+          setLoading(true);
+          void load();
+        }}
+      />
     );
   }
 

@@ -115,7 +115,7 @@ export function EqualizerPage() {
         >
           <ResponseCurve curve={curve} />
 
-          <div className="mt-4 flex items-end justify-between gap-1 sm:gap-3">
+          <div className="mt-4 flex items-end justify-between gap-0.5 sm:gap-3">
             {EQ_FREQUENCIES.map((frequency, index) => (
               <BandSlider
                 key={frequency}
@@ -266,7 +266,7 @@ function BandSlider({
         step={0.5}
         value={gainDb}
         onChange={(event) => onChange(Number.parseFloat(event.target.value))}
-        className="mx-range mx-range-vertical h-36 w-6"
+        className="mx-range mx-range-vertical h-36 w-6 touch:w-8"
         style={{
           ['writingMode' as string]: 'vertical-lr',
           ['direction' as string]: 'rtl',

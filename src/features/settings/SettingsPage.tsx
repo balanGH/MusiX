@@ -41,6 +41,7 @@ export function SettingsPage() {
   const counts = useLibrary((state) => state.counts);
   const forgetSource = useLibrary((state) => state.forgetSource);
   const scanSource = useLibrary((state) => state.scanSource);
+  const scanningId = useLibrary((state) => state.scan?.sourceId ?? null);
   const toast = useUi((state) => state.toast);
   const confirm = useUi((state) => state.requestConfirm);
 
@@ -88,7 +89,7 @@ export function SettingsPage() {
           </Row>
 
           <Row label="Accent colour">
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 touch:gap-3">
               {ACCENT_CHOICES.map((choice) => (
                 <button
                   key={choice.rgb}
@@ -97,8 +98,9 @@ export function SettingsPage() {
                   title={choice.name}
                   onClick={() => settings.setAccent(choice.rgb)}
                   style={{ backgroundColor: `rgb(${choice.rgb})` }}
+                  // `mx-tap` gives the 28px swatch a 44px touch target.
                   className={cx(
-                    'h-7 w-7 rounded-full transition',
+                    'mx-tap h-7 w-7 rounded-full transition',
                     settings.accent === choice.rgb
                       ? 'ring-2 ring-text ring-offset-2 ring-offset-bg'
                       : 'hover:scale-110',
@@ -178,8 +180,16 @@ export function SettingsPage() {
                       {source.lastScanAt ? `scanned ${formatRelative(source.lastScanAt)}` : 'never scanned'}
                     </p>
                   </div>
-                  <Button size="sm" variant="ghost" onClick={() => void scanSource(source.id, 'full')}>
-                    Rescan
+                  {/* Busy while this source scans: each extra tap used to
+                      queue another full scan, with no progress shown here. */}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    loading={scanningId === source.id}
+                    disabled={scanningId !== null}
+                    onClick={() => void scanSource(source.id, 'full')}
+                  >
+                    {scanningId === source.id ? 'Scanning…' : 'Rescan'}
                   </Button>
                   <Button
                     size="sm"

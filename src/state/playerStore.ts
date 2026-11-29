@@ -12,6 +12,7 @@ import { create } from 'zustand';
 import { player, type PlayerState } from '@core/playback/controller';
 import { audioEngine } from '@core/audio/engine';
 import { useSettings } from './settingsStore';
+import { useUi } from './uiStore';
 import type { QueueItem, RepeatMode, Track } from '@core/types';
 
 interface PlayerStore {
@@ -126,7 +127,12 @@ export const playerActions = {
    * player bar and Now Playing — both reading `usePlayer().track.favorite` —
    * actually see the change instead of the click silently doing nothing.
    */
-  setFavorite: (trackId: string, favorite: boolean) => player.setFavorite(trackId, favorite),
+  async setFavorite(trackId: string, favorite: boolean) {
+    await player.setFavorite(trackId, favorite);
+    // Lists holding their own copy of the track (Favourites, Home, the
+    // sidebar count) reload from this.
+    useUi.getState().favoritesChanged();
+  },
 
   setVolume(value: number) {
     useSettings.setState({ volume: value, muted: false });

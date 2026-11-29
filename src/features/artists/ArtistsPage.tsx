@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLoad } from '@ui/useLoad';
 import { useNavigate } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import { listArtists } from '@core/db/repositories/library';
@@ -18,7 +19,7 @@ import { useSettings } from '@state/settingsStore';
 import type { Artist } from '@core/types';
 import { Artwork } from '@ui/Artwork';
 import { VirtualGrid } from '@ui/VirtualList';
-import { EmptyState, Select } from '@ui/primitives';
+import { EmptyState, LoadFailed, Select, Spinner } from '@ui/primitives';
 import { PageHeader } from '@ui/PageHeader';
 
 const TILE_WIDTH = { small: 124, medium: 156, large: 196 } as const;
@@ -26,27 +27,27 @@ const TILE_WIDTH = { small: 124, medium: 156, large: 196 } as const;
 export function ArtistsPage() {
   const revision = useLibrary((state) => state.revision);
   const gridSize = useSettings((state) => state.gridSize);
-  const [artists, setArtists] = useState<Artist[]>([]);
+  const sort = useSettings((state) => state.artistSort);
+  const patchSettings = useSettings((state) => state.patch);
   const [photos, setPhotos] = useState<Map<string, string>>(new Map());
-  const [sort, setSort] = useState<'name' | 'trackCount'>('name');
 
-  useEffect(() => {
-    let cancelled = false;
-    void listArtists(sort, sort === 'trackCount' ? 'desc' : 'asc').then((result) => {
-      if (!cancelled) setArtists(result);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [sort, revision]);
+  const load = useLoad(
+    () => listArtists(sort, sort === 'trackCount' ? 'desc' : 'asc'),
+    [sort, revision],
+  );
+  const artists = useMemo<Artist[]>(() => load.data ?? [], [load.data]);
 
   // Never in the effect above: a photo-lookup failure must not be able to
   // keep the artist grid itself from rendering.
   useEffect(() => {
     let cancelled = false;
-    void getCachedArtistPhotoMap().then((found) => {
-      if (!cancelled) setPhotos(found);
-    });
+    void getCachedArtistPhotoMap().then(
+      (found) => {
+        if (!cancelled) setPhotos(found);
+      },
+      // Tiles fall back to their placeholder; not worth an error on screen.
+      () => undefined,
+    );
     return () => {
       cancelled = true;
     };
@@ -78,13 +79,24 @@ export function ArtistsPage() {
               { value: 'name', label: 'Name' },
               { value: 'trackCount', label: 'Most tracks' },
             ]}
-            onChange={(value) => setSort(value)}
+            onChange={(value) => patchSettings({ artistSort: value })}
           />
         }
       />
     ),
-    [artists.length, sort],
+    [artists.length, sort, patchSettings],
   );
+
+  if (load.status === 'loading') {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <Spinner size={20} />
+      </div>
+    );
+  }
+  if (load.status === 'failed' && !load.data) {
+    return <LoadFailed what="your artists" onRetry={load.retry} />;
+  }
 
   return (
     <VirtualGrid
